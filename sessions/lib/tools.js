@@ -6,7 +6,7 @@ const { tinted, colorOf, isOpen, bare } = require('./links');
 const history = require('./history');
 const closer = require('./closer');
 const { typeInto } = require('./wake');
-const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, running, stateOf, flagOf } = require('./cards');
+const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, stateOf, flagOf } = require('./cards');
 const relay = require('./relay');
 const modelOf = require('./model');
 const { proofOf, audioOf, ProofError } = require('./proof');
@@ -103,6 +103,7 @@ function summary(s, links, sent, replyOf) {
     needsYou: Boolean(s.needsYou),
     hibernated: Boolean(s.hibernated),
     backgroundAgents: agentsOf(s),
+    backgroundCommands: commandsOf(s),
     color: n ? colorOf(n.color).id : null,
     parentTabId: parent ? parent.tabId : null,
     manager: Boolean(n && n.manager),
@@ -148,6 +149,7 @@ function lean(s, links, sent, replyOf) {
     status: full.status,
     ...(full.needsYou ? { needsYou: true } : {}),
     ...(full.backgroundAgents ? { backgroundAgents: full.backgroundAgents } : {}),
+    ...(full.backgroundCommands ? { backgroundCommands: true } : {}),
     branch: full.branch,
     ...(message ? { lastMessage: message } : {}),
     ...(full.card ? { cardState: full.cardState, cardHeadline: full.cardHeadline } : {}),
@@ -270,7 +272,7 @@ async function close({ tabId: asked }, ctx) {
   if (!s.hibernated && !RESTING.has(s.status) && s.status !== 'ended') {
     throw new ToolError(`A sessão ${tabId} está ${s.statusLabel || s.status}; só fecha quando ela termina o turno e não está esperando o usuário.`);
   }
-  if (agentsOf(s)) throw new ToolError(`A sessão ${tabId} ainda tem ${agentsOf(s)} agente(s) rodando em segundo plano; espere eles terminarem.`);
+  if (behindOf(s)) throw new ToolError(`A sessão ${tabId} ainda está ${behind(s)}; espere terminar.`);
   const reply = s.reply || (ctx.replyOf ? ctx.replyOf(s) : null);
   const entry = history.record(links, { key, session: { ...s, reply }, by: `gerente ${bare(links.nodes[me].name)}` });
   try {
@@ -325,7 +327,7 @@ async function doneChecks(s, prs, ctx) {
   const warnings = [];
   if (s.needsYou || PROMPT.has(s.status)) blockers.push(`a sessão está esperando o usuário na aba (${s.statusLabel || s.status})`);
   else if (s.status && !s.hibernated && !RESTING.has(s.status) && !['ended', 'unknown'].includes(s.status)) blockers.push(`a sessão ainda está trabalhando (${s.statusLabel || s.status})`);
-  else if (agentsOf(s)) blockers.push(`a sessão ainda tem ${agentsOf(s)} agente(s) rodando em segundo plano`);
+  else if (behindOf(s)) blockers.push(`a sessão ainda está ${behind(s)}`);
   if (!ctx.exec) return { blockers, warnings };
   for (const url of [...new Set(prs.filter((u) => PULL.test(u)).map((u) => u.match(PULL)[0]))]) {
     const r = await ctx.exec('gh', ['pr', 'view', url, '--json', 'state', '-q', '.state']);

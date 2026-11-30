@@ -378,7 +378,22 @@ test('agente em segundo plano é trabalho, não "precisa de você"; numa pergunt
   assert.equal(stateOf({ state: 'working', at: 1, dismissed: true }, s), 'done');
   assert.equal(stateOf(null, { ...s, status: 'waitingPermission' }), 'needs_you');
   assert.equal(agentsOf({ ...s, hibernated: true }), 0);
-  assert.equal(behind(1), 'rodando em segundo plano (1 agente)');
+  assert.equal(behind({ ...s, backgroundAgents: 1 }), 'rodando em segundo plano (1 agente)');
+});
+
+test('comando do Bash tool em segundo plano segura a aba como um agente: não fecha, não vira "parou?"', () => {
+  const { stateOf, flagOf, closable, commandsOf, behind } = require('../lib/cards');
+  const s = { id: 't', status: 'idle', backgroundAgents: 0, backgroundCommands: true };
+  assert.equal(commandsOf(s), true);
+  assert.equal(closable(s), false);
+  assert.equal(closable({ ...s, backgroundCommands: false }), true);
+  assert.equal(flagOf({ state: 'working', at: 1 }, s, 10 * 60 * 1000), null);
+  assert.equal(flagOf({ state: 'working', at: 1 }, { ...s, backgroundCommands: false }, 10 * 60 * 1000), 'stalled');
+  assert.equal(stateOf({ state: 'working', at: 1 }, s), 'working');
+  assert.equal(commandsOf({ ...s, hibernated: true }), false);
+  assert.equal(commandsOf({ ...s, status: 'waitingPermission' }), false);
+  assert.equal(behind(s), 'rodando em segundo plano (comando)');
+  assert.equal(behind({ ...s, backgroundAgents: 2 }), 'rodando em segundo plano (2 agentes e comando)');
 });
 
 test('cartão pedindo você (com ação) continua em "precisa de você" mesmo com agente em segundo plano', () => {
