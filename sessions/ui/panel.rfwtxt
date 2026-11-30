@@ -239,7 +239,6 @@ widget Card = Box(
             default: SizedBox(),
           },
           Prompted(c: args.c),
-          Gap(child: Row(children: [Btn(label: "ir para a aba", icon: "open", act: args.c.acts.focus, kind: "pri")])),
         ],
       ),
       "reply": Reply(c: args.c),
@@ -484,7 +483,6 @@ widget Reply = Column(
       },
     },
     Answer(c: args.c, act: args.c.acts.answer, hint: "sua resposta"),
-    Gap(child: Row(children: [Btn(label: "ir para a aba", icon: "open", act: args.c.acts.focus, kind: "pri")])),
   ],
 );
 
