@@ -211,7 +211,6 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
     (kind === 'wait' ? waitOf(session) : '') ||
     (!card && session ? firstLine((session.reply && session.reply.text) || (session.activity && session.activity.lastMessage)) : '');
   const menu = [
-    !node.free && !String(key).startsWith('@') && { action: `detail:${key}`, label: 'abrir o cartão', icon: 'open' },
     Boolean(card) && state !== 'done' && !String(key).startsWith('@') && { action: `dismiss:${key}`, label: 'dispensar: vai para Terminaram hoje', icon: 'check' },
     Boolean(session && session.hibernated) && { action: `wake:${key}`, label: 'acordar a aba', icon: 'play' },
     !session && !node.free && !String(key).startsWith('@') && { action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' },

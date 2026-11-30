@@ -506,9 +506,9 @@ test('every card has a way to the tab (or to resume it) and a menu with dismiss'
   assert.deepEqual([by.open.acts.go, by.open.goTip], ['focus:open', 'ir para a aba']);
   assert.match(by.gone.acts.go, /^resume:/);
   assert.equal(by.gone.goTip, 'retomar a conversa');
-  assert.deepEqual(by.open.menu.map((m) => m.action.split(':')[0]), ['detail', 'dismiss']);
-  assert.deepEqual(by.sleepy.menu.map((m) => m.action.split(':')[0]), ['detail', 'dismiss', 'wake']);
-  assert.deepEqual(by.gone.menu.map((m) => m.action.split(':')[0]), ['detail', 'dismiss', 'resume']);
+  assert.deepEqual(by.open.menu.map((m) => m.action.split(':')[0]), ['dismiss']);
+  assert.deepEqual(by.sleepy.menu.map((m) => m.action.split(':')[0]), ['dismiss', 'wake']);
+  assert.deepEqual(by.gone.menu.map((m) => m.action.split(':')[0]), ['dismiss', 'resume']);
 });
 
 test('tokens per hour show on the card and on the panel header, for the manager and its sessions', () => {
