@@ -37,11 +37,18 @@ function repliedOf(card, session) {
   return r && r.text && r.at > after ? r : null;
 }
 
+/** Dá pra fechar sem perder trabalho: hibernada, parada ou encerrada, e sem nada em segundo plano. */
+const closable = (s) => Boolean(s) && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !behindOf(s);
 /** Quantos agentes a sessão ainda tem rodando em segundo plano, com o turno dela já parado. */
-/** Dá pra fechar sem perder trabalho: hibernada, parada ou encerrada, e sem agentes em segundo plano. */
-const closable = (s) => Boolean(s) && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !agentsOf(s);
 const agentsOf = (s) => (s && !s.hibernated && !PROMPT.has(s.status) && Number(s.backgroundAgents)) || 0;
-const behind = (n) => `rodando em segundo plano (${n} ${n === 1 ? 'agente' : 'agentes'})`;
+/** Um comando do Bash tool ainda vivo (run_in_background), cujo aviso de fim acorda a sessão de novo. */
+const commandsOf = (s) => Boolean(s && !s.hibernated && !PROMPT.has(s.status) && s.backgroundCommands);
+const behindOf = (s) => agentsOf(s) > 0 || commandsOf(s);
+const behindParts = (s) => {
+  const n = agentsOf(s);
+  return [n && `${n} ${n === 1 ? 'agente' : 'agentes'}`, commandsOf(s) && 'comando'].filter(Boolean).join(' e ');
+};
+const behind = (s) => `rodando em segundo plano (${behindParts(s)})`;
 
 /** Quanto tempo a sessão fica parada com o cartão dizendo "working" até virar "parou?". */
 const STALL_MS = 3 * 60 * 1000;
@@ -51,7 +58,7 @@ const idleSince = (card, s) => Math.max(card.at || 0, (card.answered && card.ans
 
 /** O que o cartão "working" esconde: a aba fechou ou hibernou no meio de um turno ('interrupted', [card.busy] vem dos hooks), ou está parada há mais de STALL_MS ('stalled'). */
 function flagOf(card, session, now = Date.now()) {
-  if (!card || card.state !== 'working' || card.dismissed || agentsOf(session)) return null;
+  if (!card || card.state !== 'working' || card.dismissed || behindOf(session)) return null;
   if (session && (session.needsYou || PROMPT.has(session.status))) return null;
   if (gone(session)) return card.busy ? 'interrupted' : null;
   if (running(session)) return null;
@@ -60,7 +67,7 @@ function flagOf(card, session, now = Date.now()) {
 
 /** O estado que vale: o que a aba diz agora ganha do que o gerente escreveu por último. */
 function stateOf(card, session, now = Date.now()) {
-  if (agentsOf(session) && !(card && card.state === 'needs_you' && card.action)) return card && card.dismissed ? 'done' : 'working';
+  if (behindOf(session) && !(card && card.state === 'needs_you' && card.action)) return card && card.dismissed ? 'done' : 'working';
   if (session && session.needsYou) return 'needs_you';
   if (repliedOf(card, session)) return 'needs_you';
   if (flagOf(card, session, now)) return 'needs_you';
@@ -164,7 +171,7 @@ function badgeOf(state, kind, flag, session) {
   let b = null;
   if (state === 'needs_you') b = BADGES[flag] || BADGES[kind] || null;
   else if (state === 'working' && running(session)) b = ['rodando', 'accent'];
-  else if (state === 'working' && agentsOf(session)) b = ['agentes', 'accent'];
+  else if (state === 'working' && behindOf(session)) b = [agentsOf(session) ? 'agentes' : 'comando', 'accent'];
   return { badge: b ? b[0] : '', badgeTone: b ? b[1] : '' };
 }
 
@@ -279,8 +286,8 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
     writing: Boolean(ui.writing && ui.writing[key]),
     hasMessageBox: state === 'done' ? Boolean(ui.writing && ui.writing[key]) : canMessage,
     clear: ui.clears[key] || 0,
-    live: state !== 'working' ? '' : agentsOf(session) ? behind(agentsOf(session)) : plain(activity.lastTool || activity.lastMessage).slice(0, 140),
-    hasLive: state === 'working' && Boolean(agentsOf(session) || activity.lastTool || activity.lastMessage),
+    live: state !== 'working' ? '' : behindOf(session) ? behind(session) : plain(activity.lastTool || activity.lastMessage).slice(0, 140),
+    hasLive: state === 'working' && Boolean(behindOf(session) || activity.lastTool || activity.lastMessage),
     suggestion: (session && session.promptSuggestion) || '',
     hasSuggestion: Boolean(session && session.promptSuggestion),
     images: ui.images && ui.images[key] ? `${ui.images[key]} ${ui.images[key] === 1 ? 'imagem' : 'imagens'} no prompt da aba` : '',
@@ -474,4 +481,4 @@ function panel(links, key, sessions, library, ui, now) {
   return { title: `painel · ${data.name}`, rfw: { library, root: 'root' }, data };
 }
 
-module.exports = { running, closable, split, flagOf, STALL_MS, agentsOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };
+module.exports = { running, closable, split, flagOf, STALL_MS, agentsOf, commandsOf, behindOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };

@@ -2,7 +2,7 @@
 // O que acontece nas sessões de um gerente chega a ele: só o que pede ação o acorda; o resto espera o próximo sessions_list.
 
 const { bare, isOpen } = require('./links');
-const { PROMPT, RESTING, plain, agentsOf, running } = require('./cards');
+const { PROMPT, RESTING, plain, behindOf, running } = require('./cards');
 
 const KEEP = 30;
 const SENT_MS = 10 * 60 * 1000;
@@ -157,7 +157,7 @@ function classify(links, e, sessions, now = Date.now()) {
   if (e.kind === 'interrupted') return (node.busyAt || 0) > e.at ? 'drop' : 'wake';
   if (!s) return 'wait';
   if (s.needsYou || PROMPT.has(s.status)) return 'passive';
-  if (running(s) || agentsOf(s)) return 'drop';
+  if (running(s) || behindOf(s)) return 'drop';
   const seen = new Set(node.seenPrs || []);
   if (prsOf(s).some((u) => !seen.has(u))) return 'wake';
   return now - e.at >= limits.settle ? 'wake' : 'wait';
@@ -168,7 +168,7 @@ function autoable(links, e, sessions, now = Date.now()) {
   if (e.kind !== 'turn' || now - e.at < limits.quiet) return false;
   const node = links.nodes[e.key];
   const s = node && sessions.find((x) => x.id === node.tabId && isOpen(x));
-  if (!s || s.kind !== 'claude' || s.needsYou || PROMPT.has(s.status) || running(s) || agentsOf(s)) return false;
+  if (!s || s.kind !== 'claude' || s.needsYou || PROMPT.has(s.status) || running(s) || behindOf(s)) return false;
   if (!s.reply || !s.reply.text || QUESTION.test(lastAsk(s.reply.text))) return false;
   const seen = new Set(node.seenPrs || []);
   return !prsOf(s).some((u) => !seen.has(u));
@@ -205,7 +205,7 @@ function block(links, key, events, sessions, now) {
     : e.kind === 'closed' ? `foi fechada pelo usuário${e.text ? ` ${e.text}` : ''}`
     : e.kind === 'interrupted' ? INTERRUPTED(e)
     : !s ? 'fechou'
-    : `parou há ${Math.max(1, Math.round((now - e.at) / 60000))} min (${s.hibernated ? 'hibernada' : s.statusLabel || s.status}, sem agentes)`);
+    : `parou há ${Math.max(1, Math.round((now - e.at) / 60000))} min (${s.hibernated ? 'hibernada' : s.statusLabel || s.status}, nada em segundo plano)`);
   const tab = s ? ` [tabId ${s.id}]` : '';
   const out = [`- "${name}"${tab} ${[...new Set(what)].join('; ')}.`];
   if (!s && !events.some((e) => e.kind === 'interrupted')) out.push(`  a aba está fechada: o cartão${card ? ` (${card.state})` : ''} fica como está; só o usuário a retoma pelo painel`);

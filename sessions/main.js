@@ -9,7 +9,7 @@ const tools = require('./lib/tools');
 const { Links, tinted, bare, isOpen } = require('./lib/links');
 const { awake, typeInto } = require('./lib/wake');
 const { sidebar } = require('./lib/tree');
-const { ALL, panel, detail, managerKeys, RESTING, PROMPT, agentsOf, closable } = require('./lib/cards');
+const { ALL, panel, detail, managerKeys, RESTING, PROMPT, behindOf, behind, closable } = require('./lib/cards');
 const { deliver, flushPending, dropPending, handOver, answeredInTab, copy, PENDING_MS } = require('./lib/answers');
 const { replies, cwdOf } = require('./lib/replies');
 const doctor = require('./lib/doctor');
@@ -844,7 +844,7 @@ async function closeTab(key) {
   const tabId = key.startsWith('@') ? key.slice(1) : state.links.nodes[key] && state.links.nodes[key].tabId;
   const s = tabId && (await listSessions()).find((x) => x.id === tabId && isOpen(x));
   if (!s) return null;
-  if (!closable(s)) throw new Error(`"${bare(s.title)}" está ${agentsOf(s) ? 'com agentes rodando em segundo plano' : s.statusLabel || s.status}; espere o turno acabar`);
+  if (!closable(s)) throw new Error(`"${bare(s.title)}" está ${behindOf(s) ? behind(s) : s.statusLabel || s.status}; espere o turno acabar`);
   const h = history.record(state.links, { key: state.links.byTab(s.id), session: { ...s, reply: s.reply || readReply(s.sessionId, s.cwd) }, by: 'você, no painel' });
   try {
     await mx.request('session.close', { tabId: s.id });

@@ -4,7 +4,7 @@
 const { colorOf, bare, isOpen } = require('./links');
 const history = require('./history');
 const cleanup = require('./cleanup');
-const { stateOf, flagOf, liveOf, waitOf, repliedOf, plain, agentsOf, behind } = require('./cards');
+const { stateOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
 
 const STATUS_TONE = {
   working: 'accent',
@@ -46,7 +46,7 @@ function subtitleOf(st, card, session) {
   if (flag === 'interrupted') return `interrompida: ${(card && card.headline) || 'parou no meio do trabalho'}`;
   if (st === 'needs_you' && card && card.state === 'needs_you') return card.headline || (card.action && card.action.text) || waitOf(session);
   if (st === 'needs_you') return waitOf(session);
-  if (st === 'working' && agentsOf(session)) return behind(agentsOf(session));
+  if (st === 'working' && behindOf(session)) return behind(session);
   if (st === 'working') return act.lastTool || (card && card.headline) || act.lastPrompt || (session && session.statusLabel) || '';
   return (card && card.headline) || (session && session.statusLabel) || '';
 }

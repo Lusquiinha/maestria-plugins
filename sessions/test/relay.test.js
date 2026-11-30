@@ -66,6 +66,7 @@ test('só acorda o gerente o que pede ação; o resto espera o sessions_list, e 
   assert.equal(cls(ev(a, 'turn', NOW - 1000)), 'wait', 'parou agora: pode voltar a rodar');
   assert.equal(cls(ev(e, 'turn', NOW - 1000)), 'wake', 'PR novo acorda na hora');
   assert.equal(cls(ev(d, 'turn')), 'drop', 'voltou a rodar');
+  assert.equal(classify(l, ev(a, 'turn'), [{ ...sessions[0], backgroundCommands: true }], NOW), 'drop', 'comando em segundo plano: o aviso de fim traz outro turno');
   assert.equal(cls(ev(b, 'turn')), 'passive', 'esperando você na aba');
   assert.equal(cls(ev(c, 'turn')), 'wait', 'sumiu da lista: espera o fechamento confirmado (evento closed)');
   assert.equal(cls(ev('n99', 'turn')), 'drop', 'nó que saiu da árvore');
@@ -83,7 +84,7 @@ test('só acorda o gerente o que pede ação; o resto espera o sessions_list, e 
   assert.equal(passive, 2);
   const text = digest(l, wake, sessions, NOW, { asking, direct });
   assert.equal(text.split('\n')[0], '[sessions] 3 sessões pedem você (aviso automático do plugin, não é mensagem do usuário):');
-  assert.match(text, /- "TASK#1 api" \[tabId a\] parou há 2 min \(idle, sem agentes\)\.\n  cartão: working "rodando a suíte" → atualize\n  resposta: "Suíte verde\."\n  vez: ninguém pediu nada/);
+  assert.match(text, /- "TASK#1 api" \[tabId a\] parou há 2 min \(idle, nada em segundo plano\)\.\n  cartão: working "rodando a suíte" → atualize\n  resposta: "Suíte verde\."\n  vez: ninguém pediu nada/);
   assert.match(text, /- "pr" \[tabId e\] parou há 1 min .*\n  sem cartão → poste um com sessions_card\n  resposta: "PR aberto"\n  PR novo: https:\/\/github\.com\/o\/r\/pull\/31\n  vez: do usuário: PR novo/);
   assert.match(text, /- "docs" parou com erro: rate_limit/);
   assert.match(text, /\nEsperando o usuário na aba \(permissão ou pergunta\): "front" → cartão needs_you.*\n- O usuário escreveu direto para "TASK#1 api"/);
