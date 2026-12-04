@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["sdk/rust"]
+members = ["sdk/rust", "desktops"]
 
 [workspace.package]
 edition = "2024"

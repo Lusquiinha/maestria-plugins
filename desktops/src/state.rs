@@ -1,0 +1,292 @@
+use std::collections::{BTreeSet, HashMap};
+
+use maestria_plugin::{Badge, Session, StripItem};
+
+pub const OUTSIDE: u8 = 0;
+pub const FIRST: u8 = 1;
+pub const LAST: u8 = 9;
+const PREFIX: &str = "maestria.desktops/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    Create(u8),
+    Enter(u8),
+    Delete(u8),
+    Move { tab: String, to: u8 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Desktops {
+    pub current: u8,
+    pub previous: Option<u8>,
+}
+
+impl Default for Desktops {
+    fn default() -> Self {
+        Desktops {
+            current: FIRST,
+            previous: None,
+        }
+    }
+}
+
+impl Desktops {
+    pub fn enter(&mut self, to: u8) {
+        if to != self.current {
+            self.previous = Some(self.current);
+            self.current = to;
+        }
+    }
+}
+
+pub fn screen_id(n: u8) -> Option<String> {
+    (n != FIRST).then(|| format!("{PREFIX}{n}"))
+}
+
+pub fn desktop_of(screen: Option<&str>) -> Option<u8> {
+    let Some(id) = screen else { return Some(FIRST) };
+    id.strip_prefix(PREFIX)?
+        .parse()
+        .ok()
+        .filter(|n| (FIRST + 1..=LAST).contains(n))
+}
+
+fn deletable(n: u8) -> bool {
+    (FIRST + 1..=LAST).contains(&n)
+}
+
+pub fn plan_goto(cur: u8, target: u8, existing: &[u8]) -> Vec<Op> {
+    if cur == target {
+        return Vec::new();
+    }
+    let mut ops = Vec::new();
+    if !existing.contains(&target) {
+        ops.push(Op::Create(target));
+    }
+    ops.push(Op::Enter(target));
+    if deletable(cur) && !existing.contains(&cur) {
+        ops.push(Op::Delete(cur));
+    }
+    ops
+}
+
+pub fn plan_send(cur: u8, target: u8, existing: &[u8], tab: &str) -> Vec<Op> {
+    if cur == target {
+        return Vec::new();
+    }
+    let mut ops = Vec::new();
+    if !existing.contains(&target) {
+        ops.push(Op::Create(target));
+    }
+    ops.push(Op::Move {
+        tab: tab.to_owned(),
+        to: target,
+    });
+    ops
+}
+
+pub fn shown(existing: &[u8], current: u8) -> Vec<u8> {
+    let all: BTreeSet<u8> = existing
+        .iter()
+        .copied()
+        .chain([current])
+        .filter(|n| *n != OUTSIDE)
+        .collect();
+    all.into_iter().collect()
+}
+
+pub fn neighbour(existing: &[u8], cur: u8, forward: bool) -> u8 {
+    let all = shown(existing, cur);
+    let Some(first) = all.first().copied() else {
+        return cur;
+    };
+    let last = all.last().copied().unwrap_or(first);
+    match all.iter().position(|n| *n == cur) {
+        Some(i) if forward => all[(i + 1) % all.len()],
+        Some(i) => all[(i + all.len() - 1) % all.len()],
+        None if forward => first,
+        None => last,
+    }
+}
+
+pub fn strip(existing: &[u8], current: u8, status: &HashMap<u8, Badge>) -> Vec<StripItem> {
+    shown(existing, current)
+        .into_iter()
+        .map(|n| StripItem {
+            id: n.to_string(),
+            label: n.to_string(),
+            active: n == current,
+            badge: status.get(&n).copied(),
+            tooltip: None,
+        })
+        .collect()
+}
+
+pub fn badge_of(session: &Session) -> Option<Badge> {
+    if session.kind != "claude" || session.done || session.exited {
+        return None;
+    }
+    if session.needs_you {
+        return Some(Badge::Waiting);
+    }
+    matches!(session.status.as_str(), "working" | "tool").then_some(Badge::Working)
+}
+
+pub fn badges(sessions: &[Session]) -> HashMap<u8, Badge> {
+    let mut out: HashMap<u8, Badge> = HashMap::new();
+    for session in sessions {
+        let (Some(n), Some(badge)) = (desktop_of(session.screen.as_deref()), badge_of(session))
+        else {
+            continue;
+        };
+        let entry = out.entry(n).or_insert(badge);
+        if badge == Badge::Waiting {
+            *entry = Badge::Waiting;
+        }
+    }
+    out
+}
+
+pub fn occupied(sessions: &[Session]) -> Vec<u8> {
+    let mut all: BTreeSet<u8> = sessions
+        .iter()
+        .filter_map(|s| desktop_of(s.screen.as_deref()))
+        .collect();
+    all.insert(FIRST);
+    all.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goto_creates_and_enters() {
+        assert_eq!(plan_goto(1, 3, &[1]), vec![Op::Create(3), Op::Enter(3)]);
+        assert_eq!(plan_goto(1, 3, &[1, 3]), vec![Op::Enter(3)]);
+    }
+
+    #[test]
+    fn goto_current_is_a_noop() {
+        assert!(plan_goto(3, 3, &[1, 3]).is_empty());
+    }
+
+    #[test]
+    fn leaving_an_empty_desktop_deletes_it() {
+        assert_eq!(plan_goto(3, 1, &[1]), vec![Op::Enter(1), Op::Delete(3)]);
+        assert_eq!(plan_goto(3, 1, &[1, 3]), vec![Op::Enter(1)]);
+    }
+
+    #[test]
+    fn desktop_one_is_never_deleted() {
+        assert_eq!(plan_goto(1, 2, &[]), vec![Op::Create(2), Op::Enter(2)]);
+        assert!(!plan_goto(OUTSIDE, 2, &[1, 2]).contains(&Op::Delete(OUTSIDE)));
+    }
+
+    #[test]
+    fn send_to_current_is_a_noop() {
+        assert!(plan_send(2, 2, &[1, 2], "tab1").is_empty());
+    }
+
+    #[test]
+    fn send_creates_target_without_following() {
+        assert_eq!(
+            plan_send(1, 4, &[1], "tab1"),
+            vec![
+                Op::Create(4),
+                Op::Move {
+                    tab: "tab1".into(),
+                    to: 4
+                }
+            ]
+        );
+        assert_eq!(
+            plan_send(1, 4, &[1, 4], "tab1"),
+            vec![Op::Move {
+                tab: "tab1".into(),
+                to: 4
+            }]
+        );
+    }
+
+    #[test]
+    fn next_and_prev_wrap_over_existing() {
+        assert_eq!(neighbour(&[1, 3, 5], 1, true), 3);
+        assert_eq!(neighbour(&[1, 3, 5], 5, true), 1);
+        assert_eq!(neighbour(&[1, 3, 5], 1, false), 5);
+        assert_eq!(neighbour(&[1, 3, 5], 3, false), 1);
+        assert_eq!(neighbour(&[1], 1, true), 1);
+        assert_eq!(neighbour(&[1, 3], 2, true), 3);
+        assert_eq!(neighbour(&[1, 3], 2, false), 1);
+    }
+
+    #[test]
+    fn last_toggles() {
+        let mut d = Desktops::default();
+        assert_eq!(d.previous, None);
+        d.enter(3);
+        assert_eq!((d.current, d.previous), (3, Some(1)));
+        d.enter(1);
+        assert_eq!((d.current, d.previous), (1, Some(3)));
+        d.enter(1);
+        assert_eq!((d.current, d.previous), (1, Some(3)));
+    }
+
+    #[test]
+    fn strip_marks_active_and_waiting() {
+        let status = HashMap::from([(3, Badge::Waiting), (1, Badge::Working)]);
+        let items = strip(&[1, 3], 3, &status);
+        let seen: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), i.active, i.badge))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("1", false, Some(Badge::Working)),
+                ("3", true, Some(Badge::Waiting))
+            ]
+        );
+        assert_eq!(items[1].id, "3");
+    }
+
+    #[test]
+    fn strip_includes_an_empty_current_desktop() {
+        let items = strip(&[1], 2, &HashMap::new());
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            ["1", "2"]
+        );
+    }
+
+    #[test]
+    fn screen_ids_round_trip() {
+        assert_eq!(screen_id(1), None);
+        assert_eq!(screen_id(3).as_deref(), Some("maestria.desktops/3"));
+        assert_eq!(desktop_of(None), Some(1));
+        assert_eq!(desktop_of(Some("maestria.desktops/7")), Some(7));
+        assert_eq!(desktop_of(Some("maestria.desktops/10")), None);
+        assert_eq!(desktop_of(Some("outro/2")), None);
+    }
+
+    #[test]
+    fn waiting_beats_working_per_desktop() {
+        let claude = |screen: Option<&str>, status: &str, needs: bool| Session {
+            kind: "claude".into(),
+            status: status.into(),
+            needs_you: needs,
+            screen: screen.map(str::to_owned),
+            ..Session::default()
+        };
+        let sessions = [
+            claude(Some("maestria.desktops/2"), "working", false),
+            claude(Some("maestria.desktops/2"), "waitingInput", true),
+            claude(None, "tool", false),
+            claude(None, "idle", false),
+        ];
+        let got = badges(&sessions);
+        assert_eq!(got.get(&2), Some(&Badge::Waiting));
+        assert_eq!(got.get(&1), Some(&Badge::Working));
+        assert_eq!(occupied(&sessions), vec![1, 2]);
+    }
+}
