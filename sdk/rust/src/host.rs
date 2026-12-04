@@ -477,6 +477,30 @@ impl Host {
         .await
     }
 
+    pub async fn tab_add_to_screen(
+        &self,
+        tab_id: &str,
+        screen: Option<&str>,
+    ) -> Result<(), HostError> {
+        self.unit(
+            "tab.addToScreen",
+            json!({"tabId": tab_id, "screen": screen}),
+        )
+        .await
+    }
+
+    pub async fn tab_remove_from_screen(
+        &self,
+        tab_id: &str,
+        screen: Option<&str>,
+    ) -> Result<(), HostError> {
+        self.unit(
+            "tab.removeFromScreen",
+            json!({"tabId": tab_id, "screen": screen}),
+        )
+        .await
+    }
+
     pub async fn layout_get(&self, screen: Option<&str>) -> Result<Value, HostError> {
         self.request("layout.get", Params::new().maybe("screen", screen).done())
             .await

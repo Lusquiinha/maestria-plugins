@@ -259,6 +259,7 @@ pub struct Session {
     pub embedded: bool,
     pub tag: Option<String>,
     pub screen: Option<String>,
+    pub screens: Vec<Option<String>>,
     pub activity: Option<Value>,
 }
 

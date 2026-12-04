@@ -13,6 +13,10 @@ pub enum Event {
         from: Option<String>,
         to: Option<String>,
     },
+    TabScreensChanged {
+        tab_id: String,
+        screens: Vec<Option<String>>,
+    },
     FocusChanged {
         tab_id: Option<String>,
         screen: Option<String>,
@@ -58,6 +62,14 @@ struct TabMove {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TabScreens {
+    tab_id: String,
+    #[serde(default)]
+    screens: Vec<Option<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Focus {
     #[serde(default)]
     tab_id: Option<String>,
@@ -99,6 +111,10 @@ impl Event {
                 from: m.from,
                 to: m.to,
             }),
+            "tab.screensChanged" => typed::<TabScreens>(&data).map(|m| Event::TabScreensChanged {
+                tab_id: m.tab_id,
+                screens: m.screens,
+            }),
             "focus.changed" => typed::<Focus>(&data).map(|f| Event::FocusChanged {
                 tab_id: f.tab_id,
                 screen: f.screen,
@@ -127,6 +143,7 @@ impl Event {
         match self {
             Event::ScreenChanged { .. } => "screen.changed",
             Event::TabScreenChanged { .. } => "tab.screenChanged",
+            Event::TabScreensChanged { .. } => "tab.screensChanged",
             Event::FocusChanged { .. } => "focus.changed",
             Event::LayoutChanged { .. } => "layout.changed",
             Event::SessionStatus(_) => "session.status",

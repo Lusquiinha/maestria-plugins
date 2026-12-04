@@ -205,6 +205,11 @@ async fn events_are_typed_and_unknown_kept_as_other() {
         json!({"tabId": "t1", "from": "d/2", "to": null}),
     )
     .await;
+    fake.event(
+        "tab.screensChanged",
+        json!({"tabId": "t1", "screens": ["d/2", null]}),
+    )
+    .await;
     fake.event("focus.changed", json!({"tabId": "t1", "screen": "d/2"}))
         .await;
     fake.event("layout.changed", json!({"screen": null})).await;
@@ -227,6 +232,10 @@ async fn events_are_typed_and_unknown_kept_as_other() {
             tab_id: "t1".into(),
             from: Some("d/2".into()),
             to: None,
+        },
+        Event::TabScreensChanged {
+            tab_id: "t1".into(),
+            screens: vec![Some("d/2".into()), None],
         },
         Event::FocusChanged {
             tab_id: Some("t1".into()),
@@ -342,6 +351,9 @@ async fn typed_helpers_send_the_protocol_params() {
         host.screen_enter(None).await?;
         host.screen_configure(None, true).await?;
         host.tab_move_to_screen("tab1", None, false).await?;
+        host.tab_add_to_screen("tab1", Some("maestria.test/2"))
+            .await?;
+        host.tab_remove_from_screen("tab1", None).await?;
         host.strip_set(vec![StripItem {
             id: "2".into(),
             label: "2".into(),
@@ -362,7 +374,9 @@ async fn typed_helpers_send_the_protocol_params() {
         );
         let sessions = host.sessions_list().await?;
         anyhow::ensure!(
-            sessions[0].needs_you && sessions[0].screen.as_deref() == Some("x/2"),
+            sessions[0].needs_you
+                && sessions[0].screen.as_deref() == Some("x/2")
+                && sessions[0].screens == vec![Some("x/2".to_owned()), None],
             "{sessions:?}"
         );
         host.tab_close("tab2", Some("tab1")).await?;
@@ -373,6 +387,8 @@ async fn typed_helpers_send_the_protocol_params() {
         "screen.enter",
         "screen.configure",
         "tab.moveToScreen",
+        "tab.addToScreen",
+        "tab.removeFromScreen",
         "sidebar.strip.set",
         "tab.close",
     ] {
@@ -391,7 +407,7 @@ async fn typed_helpers_send_the_protocol_params() {
         ]))
     });
     fake.respond("sessions.list", |_| {
-        Ok(json!([{"id": "tab1", "kind": "claude", "title": "a", "status": "waitingInput", "needsYou": true, "screen": "x/2", "algoNovo": 1}]))
+        Ok(json!([{"id": "tab1", "kind": "claude", "title": "a", "status": "waitingInput", "needsYou": true, "screen": "x/2", "screens": ["x/2", null], "algoNovo": 1}]))
     });
     fake.initialize(&[]).await.unwrap();
 
@@ -409,6 +425,14 @@ async fn typed_helpers_send_the_protocol_params() {
         (
             "tab.moveToScreen",
             json!({"tabId": "tab1", "screen": null, "follow": false}),
+        ),
+        (
+            "tab.addToScreen",
+            json!({"tabId": "tab1", "screen": "maestria.test/2"}),
+        ),
+        (
+            "tab.removeFromScreen",
+            json!({"tabId": "tab1", "screen": null}),
         ),
         (
             "sidebar.strip.set",
