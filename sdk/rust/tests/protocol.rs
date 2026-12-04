@@ -369,6 +369,15 @@ async fn typed_helpers_send_the_protocol_params() {
         host.log("pronto");
         Ok(())
     }));
+    for method in [
+        "screen.enter",
+        "screen.configure",
+        "tab.moveToScreen",
+        "sidebar.strip.set",
+        "tab.close",
+    ] {
+        fake.respond(method, |_| Ok(Value::Null));
+    }
     fake.respond("screen.create", |p| {
         Ok(json!({"id": format!("maestria.test/{}", p["name"].as_str().unwrap())}))
     });
@@ -453,4 +462,58 @@ async fn eof_right_after_a_request_still_flushes_the_reply() {
     let reply: Value = serde_json::from_str(out.lines().next().expect("sem resposta")).unwrap();
     assert_eq!(reply["id"], 1);
     assert_eq!(reply["result"], json!({}));
+}
+
+#[tokio::test]
+async fn eof_fails_host_requests_blocking_a_handler_quickly() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (mut host_in, plugin_in) = tokio::io::duplex(4096);
+    let (plugin_out, mut host_out) = tokio::io::duplex(4096);
+    let run = tokio::spawn(
+        plugin()
+            .on_command("wait", |host, _| async move {
+                host.request("never.answered", json!({})).await?;
+                Ok(())
+            })
+            .run_on(plugin_in, plugin_out),
+    );
+
+    host_in
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"command.invoke\",\"params\":{\"command\":\"wait\",\"context\":{}}}\n",
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(host_in);
+
+    let started = std::time::Instant::now();
+    let mut out = String::new();
+    tokio::time::timeout(Duration::from_secs(5), host_out.read_to_string(&mut out))
+        .await
+        .expect("o plugin não terminou")
+        .unwrap();
+    run.await.unwrap().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    let reply = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|m| m["id"] == 1)
+        .expect("sem resposta");
+    assert!(reply.get("error").is_some());
+}
+
+#[tokio::test]
+async fn unscripted_host_method_answers_with_a_named_error() {
+    let fake = FakeHost::start(plugin().on_command("ask", |host, _| async move {
+        host.request("sessions.list", json!({})).await?;
+        Ok(())
+    }));
+    fake.initialize(&[]).await.unwrap();
+
+    let err = fake.invoke_command("ask", None).await.unwrap_err();
+
+    assert!(err.message.contains("sessions.list"), "{err}");
 }

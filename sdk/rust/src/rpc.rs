@@ -124,6 +124,7 @@ where
         }
     }
 
+    host.fail_pending();
     let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
         while requests.join_next().await.is_some() {}
     })

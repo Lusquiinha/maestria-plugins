@@ -22,6 +22,7 @@ struct Inner {
     responders: Mutex<HashMap<String, Responder>>,
     requests: Mutex<Vec<(String, Value)>>,
     run: Mutex<Option<JoinHandle<anyhow::Result<()>>>>,
+    violations: Mutex<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -43,6 +44,7 @@ impl FakeHost {
                 responders: Mutex::new(HashMap::new()),
                 requests: Mutex::new(Vec::new()),
                 run: Mutex::new(Some(run)),
+                violations: Mutex::new(Vec::new()),
             }),
         };
         let reader = fake.clone();
@@ -57,7 +59,10 @@ impl FakeHost {
 
     async fn receive(&self, line: &str) {
         let Ok(Value::Object(mut message)) = serde_json::from_str::<Value>(line) else {
-            panic!("o plugin escreveu uma linha que não é JSON: {line}");
+            self.inner.violations.lock().unwrap().push(format!(
+                "o plugin escreveu uma linha que não é JSON: {line}"
+            ));
+            return;
         };
         let params = message.remove("params").unwrap_or_else(|| json!({}));
         let id = message.remove("id").filter(|id| !id.is_null());
@@ -69,7 +74,15 @@ impl FakeHost {
                 .push((method.clone(), params.clone()));
             let Some(id) = id else { return };
             let responder = self.inner.responders.lock().unwrap().get(&method).cloned();
-            let outcome = responder.map_or(Ok(Value::Null), |r| r(&params));
+            let outcome = responder.map_or_else(
+                || {
+                    Err(HostError::new(
+                        HostError::METHOD_NOT_FOUND,
+                        format!("FakeHost: nenhum respond() para \"{method}\""),
+                    ))
+                },
+                |r| r(&params),
+            );
             let reply = match outcome {
                 Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                 Err(e) => {
@@ -90,6 +103,12 @@ impl FakeHost {
             None => Ok(message.remove("result").unwrap_or(Value::Null)),
         };
         let _ = reply.send(outcome);
+    }
+
+    fn check(&self) {
+        if let Some(violation) = self.inner.violations.lock().unwrap().first() {
+            panic!("{violation}");
+        }
     }
 
     async fn write(&self, message: &Value) {
@@ -115,8 +134,9 @@ impl FakeHost {
         self.inner.pending.lock().unwrap().insert(id, tx);
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await;
-        tokio::time::timeout(WAIT, rx)
-            .await
+        let outcome = tokio::time::timeout(WAIT, rx).await;
+        self.check();
+        outcome
             .unwrap_or_else(|_| panic!("\"{method}\" ficou sem resposta do plugin"))
             .expect("o plugin parou sem responder")
     }
@@ -210,6 +230,7 @@ impl FakeHost {
     pub async fn wait_for(&self, method: &str) -> Value {
         let found = tokio::time::timeout(WAIT, async {
             loop {
+                self.check();
                 if let Some((_, params)) = self.requests().into_iter().find(|(m, _)| m == method) {
                     return params;
                 }
@@ -222,6 +243,7 @@ impl FakeHost {
     }
 
     pub async fn shutdown(&self) -> anyhow::Result<()> {
+        self.check();
         self.write(&json!({"jsonrpc": "2.0", "method": "shutdown"}))
             .await;
         let run = self

@@ -112,7 +112,7 @@ impl Host {
         }
     }
 
-    pub(crate) fn close(&self) {
+    pub(crate) fn fail_pending(&self) {
         let pending = self
             .inner
             .pending
@@ -122,6 +122,10 @@ impl Host {
         for (_, reply) in pending.into_iter().flatten() {
             let _ = reply.send(Err(HostError::closed()));
         }
+    }
+
+    pub(crate) fn close(&self) {
+        self.fail_pending();
         let _ = self.inner.out.send(Out::Close);
     }
 
