@@ -140,3 +140,112 @@ async fn bad_desktop_number_is_an_error() {
     let out = fake.invoke_command("goto", Some(json!({"n": 12}))).await;
     assert!(out.is_err());
 }
+
+fn stateful_host(sessions: Value) -> FakeHost {
+    let fake = FakeHost::start(desktops::build());
+    let current = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let seen = current.clone();
+    fake.respond("screen.list", move |_| {
+        let now = seen.lock().unwrap().clone();
+        Ok(json!([
+            {"id": null, "current": now.is_null()},
+            {"id": "maestria.desktops/3", "current": now == json!("maestria.desktops/3")},
+            {"id": "maestria.desktops/5", "current": now == json!("maestria.desktops/5")}
+        ]))
+    });
+    fake.respond("screen.enter", move |p| {
+        *current.lock().unwrap() = p["id"].clone();
+        Ok(Value::Null)
+    });
+    fake.respond("sessions.list", move |_| Ok(sessions.clone()));
+    fake.respond("sessions.focused", |_| Ok(Value::Null));
+    fake.respond("screen.create", |p| {
+        Ok(json!({"id": format!("maestria.desktops/{}", p["name"].as_str().unwrap())}))
+    });
+    fake
+}
+
+fn on_screens() -> Value {
+    json!([
+        {"id": "a", "kind": "shell", "title": "a", "screen": "maestria.desktops/3"},
+        {"id": "b", "kind": "shell", "title": "b", "screen": "maestria.desktops/5"}
+    ])
+}
+
+fn entered(fake: &FakeHost) -> Vec<Value> {
+    fake.requests()
+        .into_iter()
+        .filter(|(m, _)| m == "screen.enter")
+        .map(|(_, p)| p["id"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn next_and_prev_cycle_through_occupied_desktops() {
+    let fake = stateful_host(on_screens());
+    fake.initialize(SCREENS).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    fake.invoke_command("next", None).await.unwrap();
+    fake.invoke_command("next", None).await.unwrap();
+    fake.invoke_command("prev", None).await.unwrap();
+    assert_eq!(
+        entered(&fake),
+        vec![json!("maestria.desktops/3"), json!("maestria.desktops/5"), json!("maestria.desktops/3")]
+    );
+}
+
+#[tokio::test]
+async fn last_returns_to_the_previous_desktop() {
+    let fake = stateful_host(on_screens());
+    fake.initialize(SCREENS).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    fake.invoke_command("goto", Some(json!({"n": 3}))).await.unwrap();
+    fake.invoke_command("last", None).await.unwrap();
+    assert_eq!(entered(&fake), vec![json!("maestria.desktops/3"), Value::Null]);
+}
+
+#[tokio::test]
+async fn embedded_tabs_do_not_occupy_desktops() {
+    let fake = stateful_host(json!([
+        {"id": "e", "kind": "shell", "title": "e", "embedded": true, "screen": "maestria.desktops/3"}
+    ]));
+    fake.initialize(SCREENS).await.unwrap();
+    let strip = fake.wait_for("sidebar.strip.set").await;
+    assert_eq!(strip["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn rename_and_exit_events_resync_the_sidebar() {
+    for kind in ["session.renamed", "session.exited"] {
+        let fake = stateful_host(json!([]));
+        fake.initialize(SCREENS).await.unwrap();
+        fake.wait_for("sidebar.update").await;
+        let before = fake.requests().iter().filter(|(m, _)| m == "sessions.list").count();
+        fake.event(kind, json!({"tabId": "x"})).await;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let after = fake.requests().iter().filter(|(m, _)| m == "sessions.list").count();
+        assert!(after > before, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn startup_keeps_recreating_screens_after_a_failure() {
+    let fake = stateful_host(json!([]));
+    fake.respond("screen.create", |p| {
+        if p["name"] == "3" {
+            Err(maestria_plugin::HostError::new(-32000, "falhou"))
+        } else {
+            Ok(json!({"id": "x"}))
+        }
+    });
+    fake.initialize(SCREENS).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    let created: Vec<Value> = fake
+        .requests()
+        .into_iter()
+        .filter(|(m, _)| m == "screen.create")
+        .map(|(_, p)| p["name"].clone())
+        .collect();
+    assert_eq!(created, vec![json!("3"), json!("5")]);
+    assert!(fake.logs().iter().any(|l| l.contains("falhou")));
+}

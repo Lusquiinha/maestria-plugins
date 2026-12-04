@@ -38,7 +38,12 @@ struct Snapshot {
 impl Snapshot {
     async fn read(host: &Host, inner: &mut Inner) -> Result<Snapshot> {
         let screens = host.screen_list().await?;
-        let sessions = host.sessions_list().await?;
+        let sessions: Vec<Session> = host
+            .sessions_list()
+            .await?
+            .into_iter()
+            .filter(|s| !s.embedded)
+            .collect();
         let cur = observe(inner, &screens);
         let screens = screens
             .iter()
@@ -185,8 +190,12 @@ async fn start(host: &Host, shared: &Shared) -> Result<()> {
     host.screen_configure(None, true).await?;
     for screen in host.screen_list().await? {
         if let Some(n) = desktop_of(screen.id.as_deref()).filter(|n| *n != FIRST) {
-            host.screen_create(&n.to_string(), Some(&format!("desktop {n}")), true)
-                .await?;
+            if let Err(e) = host
+                .screen_create(&n.to_string(), Some(&format!("desktop {n}")), true)
+                .await
+            {
+                host.log(format!("desktops: desktop {n}: {e}"));
+            }
         }
     }
     let mut inner = shared.inner.lock().await;
@@ -283,6 +292,8 @@ pub fn build() -> PluginBuilder {
                 | Event::SessionStatus(_)
                 | Event::SessionOpened(_)
                 | Event::SessionClosed(_)
+                | Event::SessionRenamed(_)
+                | Event::SessionExited(_)
                 | Event::LayoutChanged { .. } => {}
                 _ => return,
             }
