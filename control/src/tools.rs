@@ -33,7 +33,9 @@ impl Args<'_> {
     }
 
     fn need_value(&self, key: &str) -> Result<Value, String> {
-        self.value(key)
+        self.0
+            .get(key)
+            .cloned()
             .ok_or_else(|| format!("falta o argumento \"{key}\""))
     }
 

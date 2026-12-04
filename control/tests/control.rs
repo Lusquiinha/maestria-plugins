@@ -368,6 +368,44 @@ async fn set_setting_targets_app_or_plugin() {
 }
 
 #[tokio::test]
+async fn set_setting_accepts_null_to_reset() {
+    let fake = ready().await;
+    call(
+        &fake,
+        "control_set_setting",
+        json!({"key": "theme", "value": null}),
+    )
+    .await;
+    assert_eq!(
+        sent(&fake, "settings.app.set"),
+        json!({"key": "theme", "value": null})
+    );
+}
+
+#[tokio::test]
+async fn set_setting_still_requires_the_value_key() {
+    let fake = ready().await;
+    let result = call(&fake, "control_set_setting", json!({"key": "theme"})).await;
+    assert!(is_error(&result));
+}
+
+#[test]
+fn manifest_tools_match_the_registered_names_and_ask_flags() {
+    let manifest: Value = serde_json::from_str(include_str!("../maestria-plugin.json")).unwrap();
+    let tools = manifest["contributes"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, control::NAMES);
+    let asking: Vec<&str> = tools
+        .iter()
+        .filter(|t| t["ask"] == true)
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(asking, vec!["control_close_tab", "control_set_setting"]);
+    let activation: Vec<String> = names.iter().map(|n| format!("onTool:{n}")).collect();
+    assert_eq!(manifest["activationEvents"], json!(activation));
+}
+
+#[tokio::test]
 async fn host_error_becomes_is_error() {
     let fake = ready().await;
     fake.respond("screen.delete", |_| {

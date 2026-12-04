@@ -3,8 +3,24 @@ use serde_json::{Value, json};
 
 const SCREENS: &[(&str, i64)] = &[("screens", 1)];
 
+fn acknowledge(fake: &FakeHost) {
+    for method in [
+        "screen.configure",
+        "screen.enter",
+        "screen.delete",
+        "sidebar.strip.set",
+        "sidebar.update",
+        "tab.moveToScreen",
+        "session.focus",
+        "window.showBanner",
+    ] {
+        fake.respond(method, |_| Ok(Value::Null));
+    }
+}
+
 fn host() -> FakeHost {
     let fake = FakeHost::start(desktops::build());
+    acknowledge(&fake);
     fake.respond("screen.list", |_| {
         Ok(json!([{"id": null, "title": "sessões", "current": true, "scoped": true, "tabs": []}]))
     });
@@ -143,6 +159,7 @@ async fn bad_desktop_number_is_an_error() {
 
 fn stateful_host(sessions: Value) -> FakeHost {
     let fake = FakeHost::start(desktops::build());
+    acknowledge(&fake);
     let current = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
     let seen = current.clone();
     fake.respond("screen.list", move |_| {
@@ -190,7 +207,11 @@ async fn next_and_prev_cycle_through_occupied_desktops() {
     fake.invoke_command("prev", None).await.unwrap();
     assert_eq!(
         entered(&fake),
-        vec![json!("maestria.desktops/3"), json!("maestria.desktops/5"), json!("maestria.desktops/3")]
+        vec![
+            json!("maestria.desktops/3"),
+            json!("maestria.desktops/5"),
+            json!("maestria.desktops/3")
+        ]
     );
 }
 
@@ -199,9 +220,14 @@ async fn last_returns_to_the_previous_desktop() {
     let fake = stateful_host(on_screens());
     fake.initialize(SCREENS).await.unwrap();
     fake.wait_for("sidebar.strip.set").await;
-    fake.invoke_command("goto", Some(json!({"n": 3}))).await.unwrap();
+    fake.invoke_command("goto", Some(json!({"n": 3})))
+        .await
+        .unwrap();
     fake.invoke_command("last", None).await.unwrap();
-    assert_eq!(entered(&fake), vec![json!("maestria.desktops/3"), Value::Null]);
+    assert_eq!(
+        entered(&fake),
+        vec![json!("maestria.desktops/3"), Value::Null]
+    );
 }
 
 #[tokio::test]
@@ -220,10 +246,18 @@ async fn rename_and_exit_events_resync_the_sidebar() {
         let fake = stateful_host(json!([]));
         fake.initialize(SCREENS).await.unwrap();
         fake.wait_for("sidebar.update").await;
-        let before = fake.requests().iter().filter(|(m, _)| m == "sessions.list").count();
+        let before = fake
+            .requests()
+            .iter()
+            .filter(|(m, _)| m == "sessions.list")
+            .count();
         fake.event(kind, json!({"tabId": "x"})).await;
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-        let after = fake.requests().iter().filter(|(m, _)| m == "sessions.list").count();
+        let after = fake
+            .requests()
+            .iter()
+            .filter(|(m, _)| m == "sessions.list")
+            .count();
         assert!(after > before, "{kind}");
     }
 }

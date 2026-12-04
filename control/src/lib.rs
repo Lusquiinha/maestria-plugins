@@ -1,3 +1,4 @@
+pub use tools::NAMES;
 mod tools;
 
 use maestria_plugin::{PluginBuilder, plugin};
