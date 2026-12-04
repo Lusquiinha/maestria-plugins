@@ -92,9 +92,26 @@ const notesFor = (dir) => {
   return log || '- primeira versão';
 };
 
+const RUST_EXCLUDES = ['src', 'target', 'tests', 'Cargo.toml', 'Cargo.lock'];
+
+const missingBinaries = (dir, manifest) => {
+  if (!manifest.main || typeof manifest.main !== 'object' || Array.isArray(manifest.main)) return [];
+  return Object.keys(manifest.main).filter((plat) => !existsSync(join(root, dir, 'bin', plat)));
+};
+
 const zipPlugin = (dir, file) => {
+  const manifest = readManifest(join(root, dir));
+  const missing = missingBinaries(dir, manifest);
+  if (missing.length) {
+    const message = `${dir}: faltam os binários de ${missing.join(', ')} em bin/`;
+    if (!dryRun) throw new Error(message);
+    console.warn(`aviso: ${message}`);
+  }
+  const excludes = existsSync(join(root, dir, 'Cargo.toml'))
+    ? RUST_EXCLUDES.flatMap((name) => [`${dir}/${name}`, `${dir}/${name}/*`])
+    : [];
   rmSync(file, { force: true });
-  run('zip', ['-qr', '-X', file, dir, '-x', '*.DS_Store', '*/node_modules/*']);
+  run('zip', ['-qr', '-X', file, dir, '-x', '*.DS_Store', '*/node_modules/*', ...excludes]);
 };
 
 const localEntry = (dir, previous) => {
