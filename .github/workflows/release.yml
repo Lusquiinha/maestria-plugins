@@ -28,7 +28,7 @@ permissions:
 jobs:
   rust:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - plat: linux-x64
@@ -55,6 +55,7 @@ jobs:
 
   release:
     needs: rust
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,8 +66,8 @@ jobs:
           pattern: bin-*
           path: artifacts
       - run: |
-          cp -R artifacts/bin-*/. .
-          chmod +x */bin/*/*
+          if compgen -G 'artifacts/bin-*' >/dev/null; then cp -R artifacts/bin-*/. .; fi
+          chmod +x */bin/*/* 2>/dev/null || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
