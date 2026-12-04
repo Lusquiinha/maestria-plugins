@@ -45,6 +45,10 @@ for dir in "${plugins[@]}"; do
   args+=(-p "$dir")
 done
 
+if command -v rustup >/dev/null 2>&1; then
+  rustup target add "$target"
+fi
+
 cargo build --release --target "$target" "${args[@]}"
 
 for dir in "${plugins[@]}"; do

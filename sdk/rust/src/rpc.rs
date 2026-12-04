@@ -60,6 +60,8 @@ async fn guarded<T: Send + 'static>(future: BoxFuture<T>) -> Result<T, HostError
     })
 }
 
+const DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) async fn serve<W>(
     handlers: Handlers,
     mut lines: mpsc::Receiver<String>,
@@ -72,6 +74,7 @@ where
     let writing = tokio::spawn(write_lines(out_rx, writer));
     let host = Host::new(out_tx);
     let handlers = Arc::new(handlers);
+    let mut requests = tokio::task::JoinSet::new();
     let (ordered_tx, ordered_rx) = mpsc::unbounded_channel();
     tokio::spawn(deliver_in_order(handlers.clone(), host.clone(), ordered_rx));
 
@@ -95,7 +98,8 @@ where
         };
         match (method, id) {
             (Some(method), Some(id)) => {
-                tokio::spawn(answer(handlers.clone(), host.clone(), method, id, params));
+                while requests.try_join_next().is_some() {}
+                requests.spawn(answer(handlers.clone(), host.clone(), method, id, params));
             }
             (Some(method), None) if method == "shutdown" => break,
             (Some(method), None) => match method.as_str() {
@@ -120,6 +124,10 @@ where
         }
     }
 
+    let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
+        while requests.join_next().await.is_some() {}
+    })
+    .await;
     host.close();
     let _ = writing.await;
     Ok(())

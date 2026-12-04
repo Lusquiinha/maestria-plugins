@@ -422,3 +422,35 @@ async fn shutdown_ends_run() {
 
     fake.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn eof_right_after_a_request_still_flushes_the_reply() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (mut host_in, plugin_in) = tokio::io::duplex(4096);
+    let (plugin_out, mut host_out) = tokio::io::duplex(4096);
+    let run = tokio::spawn(
+        plugin()
+            .on_initialize(|_| async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            })
+            .run_on(plugin_in, plugin_out),
+    );
+
+    host_in
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+        .await
+        .unwrap();
+    drop(host_in);
+
+    let mut out = String::new();
+    tokio::time::timeout(Duration::from_secs(5), host_out.read_to_string(&mut out))
+        .await
+        .expect("o plugin não terminou")
+        .unwrap();
+    run.await.unwrap().unwrap();
+
+    let reply: Value = serde_json::from_str(out.lines().next().expect("sem resposta")).unwrap();
+    assert_eq!(reply["id"], 1);
+    assert_eq!(reply["result"], json!({}));
+}
