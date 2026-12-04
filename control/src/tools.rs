@@ -169,6 +169,20 @@ async fn tabs(h: &Host, call: &ToolCall) -> Outcome {
                     .await,
             )
         }
+        "replicate_to_screen" => {
+            requires(h, "replicate")?;
+            done(
+                "tab.addToScreen",
+                h.tab_add_to_screen(own()?, a.str("screen")).await,
+            )
+        }
+        "remove_from_screen" => {
+            requires(h, "replicate")?;
+            done(
+                "tab.removeFromScreen",
+                h.tab_remove_from_screen(own()?, a.str("screen")).await,
+            )
+        }
         other => Err(unknown(other)),
     }
 }

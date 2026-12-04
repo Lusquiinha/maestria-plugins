@@ -6,15 +6,22 @@ const ALL: &[(&str, i64)] = &[
     ("layout", 1),
     ("terminalRead", 1),
     ("appControl", 1),
+    ("replicate", 1),
 ];
 
 async fn ready() -> FakeHost {
+    ready_with(ALL).await
+}
+
+async fn ready_with(capabilities: &[(&str, i64)]) -> FakeHost {
     let fake = FakeHost::start(control::build());
     for method in [
         "screen.create",
         "screen.delete",
         "screen.enter",
         "tab.moveToScreen",
+        "tab.addToScreen",
+        "tab.removeFromScreen",
         "layout.set",
         "pane.focus",
         "pane.focusToward",
@@ -58,7 +65,7 @@ async fn ready() -> FakeHost {
     });
     fake.respond("settings.app.get", |_| Ok(json!({"theme": "dark"})));
     fake.respond("settings.plugin.get", |_| Ok(json!("v")));
-    fake.initialize(ALL).await.unwrap();
+    fake.initialize(capabilities).await.unwrap();
     fake
 }
 
@@ -166,6 +173,49 @@ async fn tabs_open_file_focus_rename_and_move() {
         sent(&fake, "tab.moveToScreen"),
         json!({"tabId": "t2", "screen": "maestria.desktops/2", "follow": true})
     );
+}
+
+#[tokio::test]
+async fn replicate_to_screen_adds_the_tab_to_a_screen() {
+    let fake = ready().await;
+    call(
+        &fake,
+        "control_tabs",
+        json!({"action": "replicate_to_screen", "tabId": "t2", "screen": "maestria.desktops/2"}),
+    )
+    .await;
+    assert_eq!(
+        sent(&fake, "tab.addToScreen"),
+        json!({"tabId": "t2", "screen": "maestria.desktops/2"})
+    );
+}
+
+#[tokio::test]
+async fn remove_from_screen_defaults_to_the_callers_tab() {
+    let fake = ready().await;
+    call(
+        &fake,
+        "control_tabs",
+        json!({"action": "remove_from_screen", "screen": "maestria.desktops/2"}),
+    )
+    .await;
+    assert_eq!(
+        sent(&fake, "tab.removeFromScreen"),
+        json!({"tabId": "me", "screen": "maestria.desktops/2"})
+    );
+}
+
+#[tokio::test]
+async fn replicating_needs_the_replicate_capability() {
+    let fake = ready_with(&[("screens", 1)]).await;
+    let result = call(
+        &fake,
+        "control_tabs",
+        json!({"action": "replicate_to_screen", "tabId": "t2", "screen": "x"}),
+    )
+    .await;
+    assert!(is_error(&result));
+    assert!(!called(&fake, "tab.addToScreen"));
 }
 
 #[tokio::test]

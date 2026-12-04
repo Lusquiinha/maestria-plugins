@@ -53,7 +53,7 @@
       },
       {
         "name": "control_tabs",
-        "description": "Manage tabs. open_claude (cwd?, prompt?, title?) and open_shell (cwd?, command?, title?) open a tab and return {tabId}; open_file (path) opens a file in a reader tab and returns {tabId}; focus (tabId) focuses a tab; rename (tabId?, title) renames it (default: your own tab) and returns {title}; move_to_screen (tabId?, screen?, follow?) moves a tab to a screen id (omit for the sessions screen), following it only if follow is true.",
+        "description": "Manage tabs. open_claude (cwd?, prompt?, title?) and open_shell (cwd?, command?, title?) open a tab and return {tabId}; open_file (path) opens a file in a reader tab and returns {tabId}; focus (tabId) focuses a tab; rename (tabId?, title) renames it (default: your own tab) and returns {title}; move_to_screen (tabId?, screen?, follow?) moves a tab from its current screen to a screen id (omit for the sessions screen), following it only if follow is true, leaving its other screens alone; replicate_to_screen (tabId?, screen?) also shows the tab on another screen while keeping the screens it is already on; remove_from_screen (tabId?, screen?) takes it off one screen and is refused when that is its last.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -65,7 +65,9 @@
                 "open_file",
                 "focus",
                 "rename",
-                "move_to_screen"
+                "move_to_screen",
+                "replicate_to_screen",
+                "remove_from_screen"
               ],
               "description": "What to do."
             },
