@@ -13,6 +13,7 @@ pub enum Op {
     Enter(u8),
     Delete(u8),
     Move { tab: String, to: u8 },
+    Add { tab: String, to: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,35 @@ pub fn plan_send(cur: u8, target: u8, existing: &[u8], tab: &str) -> Vec<Op> {
     ops
 }
 
+pub fn plan_replicate(cur: u8, target: u8, existing: &[u8], tab: &str) -> Vec<Op> {
+    if cur == target {
+        return Vec::new();
+    }
+    let mut ops = Vec::new();
+    if !existing.contains(&target) {
+        ops.push(Op::Create(target));
+    }
+    ops.push(Op::Add {
+        tab: tab.to_owned(),
+        to: target,
+    });
+    ops
+}
+
+pub fn memberships(session: &Session) -> Vec<u8> {
+    let mut all: BTreeSet<u8> = if session.screens.is_empty() {
+        desktop_of(session.screen.as_deref()).into_iter().collect()
+    } else {
+        session
+            .screens
+            .iter()
+            .filter_map(|s| desktop_of(s.as_deref()))
+            .collect()
+    };
+    all.remove(&OUTSIDE);
+    all.into_iter().collect()
+}
+
 pub fn shown(existing: &[u8], current: u8) -> Vec<u8> {
     let all: BTreeSet<u8> = existing
         .iter()
@@ -135,23 +165,21 @@ pub fn badge_of(session: &Session) -> Option<Badge> {
 pub fn badges(sessions: &[Session]) -> HashMap<u8, Badge> {
     let mut out: HashMap<u8, Badge> = HashMap::new();
     for session in sessions {
-        let (Some(n), Some(badge)) = (desktop_of(session.screen.as_deref()), badge_of(session))
-        else {
+        let Some(badge) = badge_of(session) else {
             continue;
         };
-        let entry = out.entry(n).or_insert(badge);
-        if badge == Badge::Waiting {
-            *entry = Badge::Waiting;
+        for n in memberships(session) {
+            let entry = out.entry(n).or_insert(badge);
+            if badge == Badge::Waiting {
+                *entry = Badge::Waiting;
+            }
         }
     }
     out
 }
 
 pub fn occupied(sessions: &[Session]) -> Vec<u8> {
-    let mut all: BTreeSet<u8> = sessions
-        .iter()
-        .filter_map(|s| desktop_of(s.screen.as_deref()))
-        .collect();
+    let mut all: BTreeSet<u8> = sessions.iter().flat_map(memberships).collect();
     all.insert(FIRST);
     all.into_iter().collect()
 }
@@ -207,6 +235,61 @@ mod tests {
                 to: 4
             }]
         );
+    }
+
+    #[test]
+    fn replicate_to_current_is_a_noop() {
+        assert!(plan_replicate(2, 2, &[1, 2], "tab1").is_empty());
+    }
+
+    #[test]
+    fn replicate_creates_target_and_adds_without_following() {
+        assert_eq!(
+            plan_replicate(1, 4, &[1], "tab1"),
+            vec![
+                Op::Create(4),
+                Op::Add {
+                    tab: "tab1".into(),
+                    to: 4
+                }
+            ]
+        );
+        assert_eq!(
+            plan_replicate(1, 4, &[1, 4], "tab1"),
+            vec![Op::Add {
+                tab: "tab1".into(),
+                to: 4
+            }]
+        );
+    }
+
+    #[test]
+    fn occupancy_and_badges_count_every_membership() {
+        let replicated = Session {
+            kind: "claude".into(),
+            status: "working".into(),
+            screen: Some("maestria.desktops/2".into()),
+            screens: vec![
+                Some("maestria.desktops/2".into()),
+                None,
+                Some("maestria.desktops/5".into()),
+            ],
+            ..Session::default()
+        };
+        assert_eq!(memberships(&replicated), vec![1, 2, 5]);
+        assert_eq!(occupied(std::slice::from_ref(&replicated)), vec![1, 2, 5]);
+        let got = badges(std::slice::from_ref(&replicated));
+        assert_eq!(got.get(&5), Some(&Badge::Working));
+        assert_eq!(got.get(&1), Some(&Badge::Working));
+    }
+
+    #[test]
+    fn memberships_fall_back_to_screen_on_older_hosts() {
+        let session = Session {
+            screen: Some("maestria.desktops/3".into()),
+            ..Session::default()
+        };
+        assert_eq!(memberships(&session), vec![3]);
     }
 
     #[test]

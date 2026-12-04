@@ -11,6 +11,7 @@ fn acknowledge(fake: &FakeHost) {
         "sidebar.strip.set",
         "sidebar.update",
         "tab.moveToScreen",
+        "tab.addToScreen",
         "session.focus",
         "window.showBanner",
     ] {
@@ -118,6 +119,103 @@ async fn send_moves_the_focused_tab_without_following() {
         json!({"tabId": "tab9", "screen": "maestria.desktops/2", "follow": false})
     );
     assert!(!methods(&fake).contains(&"screen.enter".to_owned()));
+}
+
+const REPLICATE: &[(&str, i64)] = &[("screens", 1), ("replicate", 1)];
+
+#[tokio::test]
+async fn replicate_creates_the_desktop_and_adds_without_entering() {
+    let fake = host();
+    fake.initialize(REPLICATE).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    fake.invoke_command("replicate", Some(json!({"n": 4})))
+        .await
+        .unwrap();
+    let created = fake.wait_for("screen.create").await;
+    assert_eq!(created["name"], "4");
+    let added = fake.wait_for("tab.addToScreen").await;
+    assert_eq!(
+        added,
+        json!({"tabId": "tab9", "screen": "maestria.desktops/4"})
+    );
+    let names = methods(&fake);
+    assert!(!names.contains(&"screen.enter".to_owned()));
+    assert!(!names.contains(&"tab.moveToScreen".to_owned()));
+}
+
+#[tokio::test]
+async fn replicate_to_the_current_desktop_is_a_noop() {
+    let fake = host();
+    fake.initialize(REPLICATE).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    fake.invoke_command("replicate", Some(json!({"n": 1})))
+        .await
+        .unwrap();
+    let names = methods(&fake);
+    assert!(!names.contains(&"tab.addToScreen".to_owned()));
+    assert!(!names.contains(&"screen.create".to_owned()));
+}
+
+#[tokio::test]
+async fn replicate_without_the_capability_banners() {
+    let fake = host();
+    fake.initialize(SCREENS).await.unwrap();
+    fake.wait_for("sidebar.strip.set").await;
+    fake.invoke_command("replicate", Some(json!({"n": 4})))
+        .await
+        .unwrap();
+    let banner = fake.wait_for("window.showBanner").await;
+    assert!(banner["text"].to_string().contains("3.10.0 ou mais nova"));
+    assert!(!methods(&fake).contains(&"tab.addToScreen".to_owned()));
+}
+
+#[tokio::test]
+async fn a_replica_keeps_its_desktop_occupied_and_listed() {
+    let fake = stateful_host(json!([
+        {"id": "a", "kind": "shell", "title": "a", "screen": null,
+         "screens": [null, "maestria.desktops/3"]}
+    ]));
+    fake.initialize(REPLICATE).await.unwrap();
+    let strip = fake.wait_for("sidebar.strip.set").await;
+    let labels: Vec<&str> = strip["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["1", "3"]);
+    let sidebar = fake.wait_for("sidebar.update").await;
+    let items = sidebar["blocks"][0]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|(m, p)| m != "screen.delete" || p["id"] != "maestria.desktops/3")
+    );
+}
+
+#[tokio::test]
+async fn screens_changed_event_resyncs_the_sidebar() {
+    let fake = stateful_host(json!([]));
+    fake.initialize(REPLICATE).await.unwrap();
+    fake.wait_for("sidebar.update").await;
+    let before = fake
+        .requests()
+        .iter()
+        .filter(|(m, _)| m == "sessions.list")
+        .count();
+    fake.event(
+        "tab.screensChanged",
+        json!({"tabId": "x", "screens": [null, "maestria.desktops/3"]}),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let after = fake
+        .requests()
+        .iter()
+        .filter(|(m, _)| m == "sessions.list")
+        .count();
+    assert!(after > before);
 }
 
 #[tokio::test]

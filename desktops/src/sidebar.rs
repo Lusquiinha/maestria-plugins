@@ -1,7 +1,7 @@
 use maestria_plugin::{Badge, Session};
 use serde_json::{Value, json};
 
-use crate::state::{badge_of, desktop_of};
+use crate::state::{badge_of, memberships};
 
 fn tone(badge: Option<Badge>) -> Option<&'static str> {
     match badge {
@@ -16,7 +16,7 @@ pub fn blocks(existing: &[u8], current: u8, sessions: &[Session]) -> Value {
     for &n in existing {
         let tabs: Vec<&Session> = sessions
             .iter()
-            .filter(|s| desktop_of(s.screen.as_deref()) == Some(n))
+            .filter(|s| memberships(s).contains(&n))
             .collect();
         items.push(json!({
             "title": format!("Desktop {n}"),
@@ -74,5 +74,23 @@ mod tests {
         assert_eq!(items[1]["action"], "tab:t1");
         assert_eq!(items[2]["selected"], true);
         assert_eq!(items[3]["title"], "web");
+    }
+
+    #[test]
+    fn a_replicated_tab_is_listed_under_each_of_its_desktops() {
+        let sessions = [Session {
+            id: "t1".into(),
+            title: "api".into(),
+            screen: Some("maestria.desktops/2".into()),
+            screens: vec![Some("maestria.desktops/2".into()), None],
+            ..Session::default()
+        }];
+        let blocks = blocks(&[1, 2], 1, &sessions);
+        let items = blocks[0]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0]["meta"], "1");
+        assert_eq!(items[1]["action"], "tab:t1");
+        assert_eq!(items[2]["meta"], "1");
+        assert_eq!(items[3]["action"], "tab:t1");
     }
 }

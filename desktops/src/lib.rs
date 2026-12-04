@@ -14,6 +14,7 @@ use state::{Desktops, FIRST, LAST, OUTSIDE, Op, desktop_of, screen_id};
 
 const COALESCE: Duration = Duration::from_millis(100);
 const TOO_OLD: &str = "precisa da Maestria 3.10 ou mais nova";
+const TOO_OLD_REPLICATE: &str = "precisa da Maestria 3.10.0 ou mais nova";
 
 #[derive(Default)]
 struct Inner {
@@ -99,6 +100,10 @@ async fn run(host: &Host, inner: &mut Inner, ops: Vec<Op>) -> Result<()> {
                 host.tab_move_to_screen(&tab, screen_id(to).as_deref(), false)
                     .await?;
             }
+            Op::Add { tab, to } => {
+                host.tab_add_to_screen(&tab, screen_id(to).as_deref())
+                    .await?;
+            }
         }
     }
     Ok(())
@@ -164,14 +169,20 @@ async fn go(
     sync(host, &mut inner).await
 }
 
-async fn send(host: &Host, shared: &Shared, ctx: &CommandCtx, target: u8) -> Result<()> {
+async fn send(
+    host: &Host,
+    shared: &Shared,
+    ctx: &CommandCtx,
+    target: u8,
+    plan: fn(u8, u8, &[u8], &str) -> Vec<Op>,
+) -> Result<()> {
     let focused = host.sessions_focused().await?.map(|s| s.id);
     let Some(tab) = focused.or_else(|| ctx.tab_id.clone()) else {
         bail!("nenhuma aba em foco para mandar");
     };
     let mut inner = shared.inner.lock().await;
     let snap = Snapshot::read(host, &mut inner).await?;
-    let ops = state::plan_send(snap.cur, target, &snap.existing(), &tab);
+    let ops = plan(snap.cur, target, &snap.existing(), &tab);
     run(host, &mut inner, ops).await?;
     sync(host, &mut inner).await
 }
@@ -244,7 +255,25 @@ pub fn build() -> PluginBuilder {
                 return Ok(());
             }
             let n = desktop_arg(&ctx)?;
-            send(&host, &s, &ctx, n).await
+            send(&host, &s, &ctx, n, state::plan_send).await
+        }
+    });
+
+    let s = shared.clone();
+    builder = builder.on_command("replicate", move |host, ctx| {
+        let s = s.clone();
+        async move {
+            if !s.active.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            if host.capability("replicate") == 0 {
+                host.log(TOO_OLD_REPLICATE);
+                host.show_banner(&format!("desktops: {TOO_OLD_REPLICATE}"), false)
+                    .await?;
+                return Ok(());
+            }
+            let n = desktop_arg(&ctx)?;
+            send(&host, &s, &ctx, n, state::plan_replicate).await
         }
     });
 
@@ -289,6 +318,7 @@ pub fn build() -> PluginBuilder {
                     }
                 }
                 Event::TabScreenChanged { .. }
+                | Event::TabScreensChanged { .. }
                 | Event::SessionStatus(_)
                 | Event::SessionOpened(_)
                 | Event::SessionClosed(_)
