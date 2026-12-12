@@ -33,6 +33,37 @@ test('sums what the last hour processed, counts a message once and reads the con
   assert.equal(reader(() => null)('s', '/x'), null);
 });
 
+test('after a compaction the context is what it left, until the next request', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-'));
+  const file = path.join(dir, 's.jsonl');
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  const at = (min) => new Date(now - min * 60000).toISOString();
+  const boundary = (min, postTokens) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: `b${min}`, timestamp: at(min), compactMetadata: { preTokens: 126196, postTokens } }) + '\n';
+  fs.writeFileSync(file, line('a', now - 30 * 60000, { input_tokens: 2, cache_read_input_tokens: 126000, output_tokens: 5 }) + boundary(20, 23720));
+  const read = reader(
+    () => file,
+    () => now,
+  );
+  assert.deepEqual(read('s', '/x'), { perHour: 126007, context: 23720 });
+  fs.appendFileSync(file, line('b', now - 10 * 60000, { input_tokens: 3, cache_read_input_tokens: 24000, output_tokens: 9 }));
+  assert.equal(read('s', '/x').context, 24003);
+});
+
+test('a compaction stamped before the last request still wins, and one without postTokens keeps the context', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-'));
+  const file = path.join(dir, 's.jsonl');
+  const now = Date.parse('2026-12-12T12:00:00.400Z');
+  const sys = (iso, meta) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: iso, timestamp: iso, compactMetadata: meta }) + '\n';
+  fs.writeFileSync(file, line('a', now, { cache_read_input_tokens: 126000 }) + sys('2026-12-12T12:00:00.000Z', { trigger: 'auto', preTokens: 126000 }));
+  const read = reader(
+    () => file,
+    () => now,
+  );
+  assert.equal(read('s', '/x').context, 126000);
+  fs.appendFileSync(file, sys('2026-12-12T12:00:00.000Z', { trigger: 'manual', preTokens: 126000, postTokens: 20000 }).replace('"uuid":"2026', '"uuid":"x2026'));
+  assert.equal(read('s', '/x').context, 20000);
+});
+
 test('compact writes 1.2M, 340k and 900', () => {
   assert.deepEqual([compact(1234567), compact(340400), compact(900), compact(2000000)], ['1.2M', '340k', '900', '2M']);
 });

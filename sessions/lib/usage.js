@@ -13,14 +13,21 @@ const processed = (u) => (u.input_tokens || 0) + (u.cache_creation_input_tokens 
 /** What sits in the context window after the request: its whole input. */
 const contextOf = (u) => (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
 
-/** Folds the transcript lines of [text] into [entries] (a Map by message id: a message repeats its usage on each content block). */
+/** Folds the transcript lines of [text] into [entries] (a Map by message id: a message repeats its usage on each content block); a compaction is an entry with the context left after it. */
 function fold(entries, text) {
   for (const line of text.split('\n')) {
-    if (!line.includes('"usage"')) continue;
+    const boundary = line.includes('"compact_boundary"');
+    if (!boundary && !line.includes('"usage"')) continue;
     let j;
     try {
       j = JSON.parse(line);
     } catch {
+      continue;
+    }
+    if (boundary && j && j.type === 'system' && j.subtype === 'compact_boundary') {
+      const left = j.compactMetadata && j.compactMetadata.postTokens;
+      const after = Math.max(Date.parse(j.timestamp) || 0, ...[...entries.values()].map((e) => e.at));
+      if (left) entries.set(`compact:${j.uuid || j.timestamp}`, { at: after, tokens: 0, context: left });
       continue;
     }
     const m = j && j.type === 'assistant' && !j.isSidechain && j.message;
