@@ -7,9 +7,23 @@ const closer = require('../lib/closer');
 
 const NOW = Date.parse('2026-12-09T15:00:00Z');
 const MIN = 60 * 1000;
-const PR = (n, state) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok', own: true });
-const merged = { prs: [PR(1, 'MERGED')], stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
-const finished = { prs: [], task: { number: 'TASK#7', state: 'FINISHED' }, stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
+const START = NOW - 60 * MIN;
+const PR = (n, state) => ({
+  url: `https://github.com/o/r/pull/${n}`,
+  label: `#${n}`,
+  state,
+  ci: 'ok',
+  own: true,
+  ...(state === 'MERGED' ? { mergedAt: NOW - 10 * MIN } : {}),
+});
+const merged = { start: START, prs: [PR(1, 'MERGED')], stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
+const finished = {
+  start: START,
+  prs: [],
+  task: { number: 'TASK#7', state: 'FINISHED', finishedAt: NOW - 10 * MIN },
+  stopAt: NOW - 5 * MIN,
+  lastEventAt: NOW - 5 * MIN,
+};
 
 function setup() {
   const l = new Links({}, () => 0);
@@ -73,6 +87,24 @@ test('a manager never closes by itself; a conversation resumed already concluded
   assert.deepEqual(
     closer.due(l, [turned], NOW).map((d) => d.session.id),
     ['r'],
+  );
+});
+
+test('a stale branch never closes the tab: a task finished before the start, or a reply that asks something of you', () => {
+  const { l, s } = setup();
+  const stale = { ...finished, task: { number: 'TASK#92418', state: 'FINISHED', finishedAt: START - 18 * 24 * 60 * MIN } };
+  const reply = (text) => ({ reply: { text, at: NOW - 5 * MIN } });
+  const sessions = [
+    s('velha', stale, reply('Investiguei o ticket 91272.')),
+    s('sem-hora', { ...stale, task: { number: 'TASK#92418', state: 'FINISHED' } }),
+    s('pr-velho', { ...merged, prs: [{ ...PR(1, 'MERGED'), mergedAt: START - MIN }] }),
+    s('pergunta', finished, reply('Achei a causa. Reabro o ticket 91272 e respondo?')),
+    s('vista', { ...stale, task: { ...stale.task, finishedAt: undefined, wasOpen: true } }),
+  ];
+  assert.deepEqual(
+    closer.due(l, sessions, NOW).map((d) => [d.session.id, d.task]),
+    [['vista', 'TASK#92418']],
+    'only the task this conversation saw go from open to FINISHED',
   );
 });
 

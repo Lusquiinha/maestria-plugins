@@ -3,7 +3,7 @@
 // resting, out of focus and off screen. Nothing else closes a tab automatically.
 
 const { isOpen } = require('./links');
-const { stateOf, concluded, closable } = require('./state');
+const { stateOf, concluded, finishedHere, closable } = require('./state');
 
 /** The turn that concluded it ended in this tab: a conversation resumed already concluded waits for a new turn before it closes. */
 function endedHere(s) {
@@ -22,7 +22,7 @@ function due(links, sessions, now = Date.now()) {
     if (st.state !== 'yours' || st.reason.code !== 'done') continue;
     const key = links.byTab(s.id);
     if (key && (links.nodes[key].manager || links.children(key).length)) continue;
-    out.push({ key, session: s, task: s.facts.task && s.facts.task.state === 'FINISHED' ? s.facts.task.number : null });
+    out.push({ key, session: s, task: finishedHere(s.facts) ? s.facts.task.number : null });
   }
   return out;
 }

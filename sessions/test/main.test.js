@@ -17,7 +17,7 @@ const ghStates = path.join(fakeBin, 'states.json');
 fs.writeFileSync(ghStates, '{}');
 fs.writeFileSync(
   path.join(fakeBin, 'gh'),
-  `#!${process.execPath}\nconst s = JSON.parse(require('fs').readFileSync(process.env.GH_FAKE, 'utf8'))[process.argv[4]];\nif (!s) process.exit(1);\nprocess.stdout.write(JSON.stringify({ state: s, mergedAt: null, statusCheckRollup: [] }));\n`,
+  `#!${process.execPath}\nconst s = JSON.parse(require('fs').readFileSync(process.env.GH_FAKE, 'utf8'))[process.argv[4]];\nif (!s) process.exit(1);\nprocess.stdout.write(JSON.stringify({ state: s, mergedAt: s === 'MERGED' ? new Date().toISOString() : null, statusCheckRollup: [] }));\n`,
   { mode: 0o755 },
 );
 process.env.GH_FAKE = ghStates;

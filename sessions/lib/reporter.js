@@ -216,6 +216,12 @@ class Reporter {
     if (persist || this.now() - this.savedAt > SAVE_EVERY) this.save();
   }
 
+  /** The tab's start, unless the tab already held another conversation (a /clear, a resume): then now. */
+  startFor(s, sessionId, now) {
+    const reused = Object.values(this.drafts).some((d) => d.tabId === s.id && d.sessionId !== sessionId) || this.endedTab(s.id);
+    return reused ? now : startOf(s, now);
+  }
+
   /**
    * Compares the drafts with the tab list. A conversation missing from two reads in a row, or whose process exited
    * outside a hibernation, ended: closed by someone when it was a tab closed or a /clear, a death otherwise.
@@ -231,7 +237,7 @@ class Reporter {
       if (!d) {
         if (this.ended.has(sessionId) || (s.exited && !s.hibernated)) continue;
         if (!alive && this.store.last(sessionId)) continue;
-        d = this.open(s, sessionId, { resumed: alive, start: startOf(s, now) });
+        d = this.open(s, sessionId, { resumed: alive, start: this.startFor(s, sessionId, now) });
         this.dirty = true;
       } else if (this.sync(d, s)) this.dirty = true;
       this.missing.delete(sessionId);
@@ -330,7 +336,7 @@ class Reporter {
       }
     }
     const was = sessionId && this.drafts[sessionId] ? JSON.parse(JSON.stringify(this.drafts[sessionId])) : null;
-    const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, startOf(session, this.now()));
+    const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, this.startFor(session, sessionId, this.now()));
     this.sync(d, { ...session, title: session.title || (node && node.name), cwd: session.cwd || (node && node.cwd) });
     this.takeReply(d, session.reply);
     const outcome = reports.closedOutcome(d);
@@ -368,24 +374,42 @@ class Reporter {
     const out = {};
     const task = x.task && typeof x.task === 'object' ? x.task.number : x.task;
     if (this.facts) {
-      const [commits, prStates, taskState] = await Promise.all([
+      const [commits, prStates, taskInfo] = await Promise.all([
         this.facts.commits(x.cwd, x.branch, x.start).catch(() => null),
         Promise.all((x.prs || []).map((p) => this.facts.pr(p.url))),
-        task ? this.facts.task(task) : null,
+        task ? this.taskInfo(task) : null,
       ]);
       if (commits) out.commits = commits;
-      out.prs = (x.prs || []).map((p, i) =>
-        prStates[i]
-          ? { ...p, state: prStates[i].state, ci: prStates[i].ci, ...(prStates[i].head ? { head: prStates[i].head } : {}) }
-          : { ...p, state: p.state || null },
-      );
-      if (taskState) out.taskState = taskState;
+      out.prs = (x.prs || []).map((p, i) => {
+        const now = prStates[i];
+        if (!now) return { ...p, state: p.state || null };
+        return {
+          ...p,
+          state: now.state,
+          ci: now.ci,
+          ...(now.head ? { head: now.head } : {}),
+          ...(now.mergedAt ? { mergedAt: now.mergedAt } : {}),
+          ...(p.wasOpen || now.state === 'OPEN' ? { wasOpen: true } : {}),
+        };
+      });
+      if (taskInfo) {
+        out.taskNumber = task;
+        out.taskState = taskInfo.state;
+        if (taskInfo.finishedAt) out.taskFinishedAt = taskInfo.finishedAt;
+      }
     }
     if (x.sessionId) {
       const tokens = await this.tokens(x.sessionId, x.cwd).catch(() => 0);
       if (tokens) out.tokens = tokens;
     }
     return out;
+  }
+
+  /** { state, finishedAt } of a Wiboor task; a facts source with only `task` gives the state alone. */
+  async taskInfo(ref) {
+    if (this.facts.taskInfo) return this.facts.taskInfo(ref);
+    const state = await this.facts.task(ref);
+    return state ? { state } : null;
   }
 
   /** Brings the facts of the live draft up to date, at most once a minute per conversation unless it cited a new PR; a new PR or task state repaints. */
@@ -403,7 +427,7 @@ class Reporter {
           live.prs = f.prs
             .map((p, i) => ((live.prs[i] && live.prs[i].own) || (p.head && p.head === live.branch) ? { ...p, own: true } : p))
             .concat(live.prs.slice(f.prs.length));
-        if (f.taskState && live.task) live.task = { ...live.task, state: f.taskState };
+        if (f.taskState && live.task && live.task.number === f.taskNumber) live.task = reports.taskSeen(live.task, f.taskState, f.taskFinishedAt);
         if (f.tokens) live.tokens = f.tokens;
         this.save();
         if (factsKey(live) !== before) this.changed();
@@ -433,9 +457,13 @@ class Reporter {
     const updated = this.store.update(day, line.id, (l) => {
       if (f.commits) l.commits = f.commits;
       if (f.prs) l.prs = f.prs;
-      if (f.taskState) l.taskState = f.taskState;
+      if (f.taskState) {
+        if (f.taskState !== 'FINISHED') l.taskWasOpen = true;
+        l.taskState = f.taskState;
+      }
+      if (f.taskFinishedAt) l.taskFinishedAt = f.taskFinishedAt;
       if (f.tokens) l.tokens = f.tokens;
-      if (CLOSED.has(l.outcome)) l.outcome = reports.closedOutcome({ prs: l.prs, task: l.task ? { state: l.taskState } : null, branch: l.branch });
+      if (CLOSED.has(l.outcome)) l.outcome = reports.closedOutcome(reports.factsOfLine(l));
     });
     if (updated) this.changed();
   }

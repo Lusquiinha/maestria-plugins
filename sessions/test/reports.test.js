@@ -12,6 +12,7 @@ const { Reporter } = require('../lib/reporter');
 const { facts } = require('../lib/facts');
 const reportView = require('../lib/report-view');
 const { Links } = require('../lib/links');
+const { concluded } = require('../lib/state');
 const { ALL } = require('../lib/cards');
 
 const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
@@ -31,9 +32,15 @@ function reporter(dir, { now, btime = () => null, links = new Links({}, now), ..
 }
 
 test('a closed conversation is done, stopped or closed by the task and the facts of its own PRs', () => {
-  const pr = (state) => ({ url: 'u', label: 'PR #1', state, own: true });
+  const start = at(5, 9, 0);
+  const pr = (state) => ({ url: 'u', label: 'PR #1', state, own: true, ...(state === 'MERGED' ? { mergedAt: start + MIN } : {}) });
+  const finished = { state: 'FINISHED', finishedAt: start + MIN };
   const table = [
-    [{ task: { state: 'FINISHED' }, prs: [pr('OPEN')] }, 'done'],
+    [{ task: finished, prs: [pr('OPEN')] }, 'done'],
+    [{ task: { ...finished, finishedAt: start - MIN }, prs: [] }, 'closed'],
+    [{ task: { state: 'FINISHED' }, prs: [] }, 'closed'],
+    [{ task: { state: 'FINISHED', wasOpen: true }, prs: [] }, 'done'],
+    [{ prs: [{ ...pr('MERGED'), mergedAt: start - MIN }] }, 'closed'],
     [{ prs: [pr('MERGED'), pr('MERGED')] }, 'done'],
     [{ prs: [pr('MERGED'), pr('OPEN')] }, 'stopped'],
     [{ task: { state: 'STARTED' }, prs: [] }, 'stopped'],
@@ -44,9 +51,9 @@ test('a closed conversation is done, stopped or closed by the task and the facts
     [{ prs: [] }, 'closed'],
     [{ prs: [{ url: 'x', state: 'MERGED' }] }, 'closed'],
     [{ prs: [{ url: 'x', state: 'OPEN' }] }, 'closed'],
-    [{ branch: 'b', prs: [{ url: 'x', state: 'MERGED', head: 'b' }] }, 'done'],
+    [{ branch: 'b', prs: [{ url: 'x', state: 'MERGED', head: 'b', mergedAt: start + MIN }] }, 'done'],
   ];
-  for (const [facts, outcome] of table) assert.equal(reports.closedOutcome(facts), outcome, JSON.stringify(facts));
+  for (const [facts, outcome] of table) assert.equal(reports.closedOutcome({ start, ...facts }), outcome, JSON.stringify(facts));
 });
 
 test('a dead process is a reboot when the boot is newer than the last event, else interrupted mid-turn or a crash', () => {
@@ -315,7 +322,7 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
   const now = clock(at(6, 10, 0));
   const fake = {
     commits: async () => ({ hashes: ['abc1234'], unpushed: [] }),
-    pr: async () => ({ state: 'MERGED', ci: 'ok', head: 'feature/x' }),
+    pr: async () => ({ state: 'MERGED', ci: 'ok', head: 'feature/x', mergedAt: at(6, 10, 0) }),
     task: async () => 'STARTED',
   };
   const r = reporter(tmp(), { now, facts: fake, tokens: async () => 1234 });
@@ -488,11 +495,13 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
       return exec(cmd, args);
     },
     fetcher: async (url, headers) => {
-      assert.deepEqual([url, headers], ['https://w/v1/tasks?search=96435&count=50', { Authorization: 'Bearer k' }]);
+      assert.match(url, /^https:\/\/w\/v1\/tasks\?search=(96435|92418)&count=50$/);
+      assert.deepEqual(headers, { Authorization: 'Bearer k' });
       return {
         data: [
           { taskNumber: 964350, type: 'TASK', status: 'FINISHED' },
           { taskNumber: 96435, type: 'TASK', status: 'STARTED' },
+          { taskNumber: 92418, type: 'TASK', status: 'FINISHED', finishedAt: '2026-11-26T15:07:56.566Z', endedAt: '2026-11-27T19:03:24.338Z' },
         ],
       };
     },
@@ -507,6 +516,7 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
   await f.pr('https://github.com/o/r/pull/1');
   assert.equal(calls, 2);
   assert.equal(await f.task('TASK#96435'), 'STARTED');
+  assert.deepEqual(await f.taskInfo('TASK#92418'), { state: 'FINISHED', finishedAt: Date.parse('2026-11-26T15:07:56.566Z') }, 'finishedAt, not the deadline');
   const none = facts({ exec, wiboor: () => null, now });
   assert.equal(await none.task('TASK#1'), null, 'without a key the task is no fact');
   const failing = facts({
@@ -709,6 +719,49 @@ test('a PR headed on the branch the conversation had when gh answered stays its 
   r.observe([{ ...s, branch: 'main' }]);
   assert.equal(r.drafts.a.branch, 'main');
   assert.equal(r.drafts.a.prs[0].own, true);
+});
+
+test('a task seen open and then FINISHED concludes the conversation; one already FINISHED on a stale branch does not', async () => {
+  const now = clock(at(6, 10, 0));
+  let state = 'STARTED';
+  const fake = { commits: async () => null, pr: async () => null, taskInfo: async () => ({ state }) };
+  const r = reporter(tmp(), { now, facts: fake });
+  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', branch: 'feature/TASK#92418' };
+  r.observe([s]);
+  await r.refreshFacts(r.drafts.a);
+  assert.equal(r.drafts.a.task.wasOpen, true);
+  state = 'FINISHED';
+  now.add(2 * MIN);
+  await r.refreshFacts(r.drafts.a);
+  assert.equal(concluded(r.drafts.a), true, 'it went from STARTED to FINISHED while this conversation lived');
+
+  const stale = reporter(tmp(), { now, facts: { ...fake, taskInfo: async () => ({ state: 'FINISHED', finishedAt: at(1, 9, 0) }) } });
+  stale.observe([{ ...s, sessionId: 'b' }]);
+  await stale.refreshFacts(stale.drafts.b);
+  assert.deepEqual([stale.drafts.b.task.state, stale.drafts.b.task.wasOpen], ['FINISHED', undefined]);
+  assert.equal(concluded(stale.drafts.b), false, 'finished days before the conversation started');
+  assert.equal(reports.closedOutcome(stale.drafts.b), 'closed');
+});
+
+test('a task answer that arrives after a checkout to another task is dropped; a /clear in an old tab starts now', async () => {
+  const now = clock(at(6, 10, 0));
+  let release;
+  const fake = { commits: async () => null, pr: async () => null, taskInfo: () => new Promise((r) => (release = r)) };
+  const r = reporter(tmp(), { now, facts: fake });
+  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', branch: 'feature/TASK#1' };
+  r.observe([s]);
+  const pending = r.refreshFacts(r.drafts.a);
+  r.observe([{ ...s, branch: 'feature/TASK#2' }]);
+  release({ state: 'STARTED' });
+  await pending;
+  assert.deepEqual(r.drafts.a.task, { number: 'TASK#2', state: null }, 'the STARTED of TASK#1 is not written onto TASK#2');
+
+  const old = { ...s, sessionId: 'c', startedAt: new Date(at(1, 9, 0)).toISOString() };
+  const fresh = reporter(tmp(), { now, facts: fake });
+  fresh.observe([old]);
+  assert.equal(fresh.drafts.c.start, at(1, 9, 0), 'first conversation of the tab: the tab start');
+  fresh.observe([{ ...old, sessionId: 'd' }]);
+  assert.equal(fresh.drafts.d.start, now(), 'a second conversation in the same tab starts when it is first seen');
 });
 
 test('the reports lane of a manager with nothing today says how many lines other managers have', () => {
