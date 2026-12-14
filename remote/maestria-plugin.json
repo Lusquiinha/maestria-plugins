@@ -1,13 +1,13 @@
 {
   "id": "maestria.remote",
   "name": "Remote",
-  "version": "1.2.0",
-  "description": "As sessões da Maestria no celular, pelo app Maestria (maestria-mobile): a lista por pasta com quem espera você, a conversa de cada sessão ao vivo, mandar mensagem (com foto ou vídeo, ou ditada no celular), aprovar ou negar uma permissão, responder uma pergunta, abrir uma sessão nova numa pasta da lateral, hibernar, acordar e fechar. O celular entra com um código de 6 dígitos gerado na aba da lateral e funciona na rede de casa ou, de fora, pela Tailscale. Em Dart compilado: não precisa do node.",
+  "version": "1.3.0",
+  "description": "As sessões da Maestria no celular, pelo app Maestria (maestria-mobile): a lista por pasta com quem espera você, a conversa de cada sessão ao vivo, mandar mensagem (com foto ou vídeo, ou ditada no celular), aprovar ou negar uma permissão, responder uma pergunta, abrir uma sessão nova numa pasta da lateral, hibernar, acordar e fechar. Outra Maestria pareada também vê o terminal de cada sessão ao vivo, com as cores, e digita nele. O celular entra com um código de 6 dígitos gerado na aba da lateral e funciona na rede de casa ou, de fora, pela Tailscale. Em Dart compilado: não precisa do node.",
   "icon": "icons/remote.svg",
   "author": "Matheus Pano",
   "maestria": 1,
   "main": ["sh", "run.sh"],
-  "permissions": ["hooks", "terminal.write", "sessions.create", "sessions.close"],
+  "permissions": ["hooks", "terminal.read", "terminal.write", "sessions.create", "sessions.close"],
   "contributes": {
     "sidebar": true,
     "commands": [

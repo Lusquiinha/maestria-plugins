@@ -24,7 +24,7 @@ import 'dart:math';
 import 'maestria.dart' as mx;
 import 'transcript.dart';
 
-const version = '1.2.0';
+const version = '1.3.0';
 const pairMinutes = 5;
 const pairTries = 5;
 const portTries = 5;
@@ -85,6 +85,9 @@ class Client {
   final WebSocket ws;
   final Map<String, dynamic> device;
   final subs = <String, Sub>{};
+
+  /// As sessões cujo terminal este cliente está olhando (`screen.open`).
+  final screens = <String>{};
 
   void send(Map<String, Object?> m) {
     try {
@@ -317,6 +320,9 @@ void _connected(Client c) {
     },
     onDone: () {
       clients.remove(c);
+      for (final tabId in c.screens.toList()) {
+        closeScreen(c, tabId);
+      }
       c.device['lastSeen'] = DateTime.now().toIso8601String();
       saveState();
       renderSidebar();
@@ -374,6 +380,15 @@ Future<Object?> handle(Client c, String method, Map<String, dynamic> p) async {
     case 'transcript.close':
       c.subs.remove(tabId);
       return null;
+    case 'screen.open':
+      return openScreen(c, tabId!);
+    case 'screen.close':
+      closeScreen(c, tabId!);
+      return null;
+    case 'input':
+      await mx.request('terminal.write', {'tabId': tabId, 'data': '${p['data'] ?? ''}'});
+      screens[tabId]?.soon();
+      return null;
     case 'send':
       return send(tabId!, '${p['text'] ?? ''}', [for (final f in (p['files'] as List?) ?? const []) if (f is Map) f.cast<String, dynamic>()]);
     case 'keys':
@@ -425,6 +440,143 @@ Future<Object?> handle(Client c, String method, Map<String, dynamic> p) async {
       return null;
   }
   throw Exception('pedido desconhecido: $method');
+}
+
+// --- o terminal ao vivo ------------------------------------------------------------
+//
+// Outra Maestria mostra o terminal de uma sessão daqui como ele é: a tela com as
+// cores (`terminal.screen`), lida de tempos em tempos enquanto alguém olha, e
+// só as linhas que mudaram vão pela rede. O que se digita lá chega como `input`
+// e entra no terminal como se fosse digitado aqui.
+
+/// Ligeiro enquanto a tela muda (o Claude escrevendo, alguém digitando), e
+/// sossegado quando ela para: um segundo sem mudança e volta pro passo lento.
+const screenFast = Duration(milliseconds: 40);
+const screenSlow = Duration(milliseconds: 250);
+const screenBusy = Duration(seconds: 1);
+
+class Screen {
+  Screen(this.tabId);
+
+  final String tabId;
+  final watchers = <Client>{};
+  Map<String, dynamic>? last;
+  Timer? timer;
+  bool reading = false;
+  bool stopped = true;
+  DateTime changed = DateTime.now();
+
+  void start() {
+    if (!stopped) return;
+    stopped = false;
+    changed = DateTime.now();
+    next();
+  }
+
+  void stop() {
+    stopped = true;
+    timer?.cancel();
+    timer = null;
+  }
+
+  void next([Duration? wait]) {
+    if (stopped) return;
+    timer?.cancel();
+    final busy = DateTime.now().difference(changed) < screenBusy;
+    timer = Timer(wait ?? (busy ? screenFast : screenSlow), tick);
+  }
+
+  /// Logo depois de uma tecla, pra o eco não esperar o próximo ciclo.
+  void soon() {
+    changed = DateTime.now();
+    if (!reading) next(const Duration(milliseconds: 15));
+  }
+
+  Future<void> tick() async {
+    if (reading || watchers.isEmpty) return;
+    reading = true;
+    try {
+      final now = await readScreen(tabId);
+      final before = last;
+      last = now;
+      final data = screenChange(before, now);
+      if (data == null) return;
+      changed = DateTime.now();
+      data['tabId'] = tabId;
+      for (final c in watchers) {
+        c.send({'event': 'screen', 'data': data});
+      }
+    } catch (e) {
+      for (final c in watchers) {
+        c.send({'event': 'screen', 'data': {'tabId': tabId, 'gone': true, 'error': '$e'.replaceFirst('Exception: ', '')}});
+        c.screens.remove(tabId);
+      }
+      watchers.clear();
+      stop();
+      screens.remove(tabId);
+    } finally {
+      reading = false;
+      next();
+    }
+  }
+}
+
+final screens = <String, Screen>{};
+
+Future<Map<String, dynamic>> readScreen(String tabId) async {
+  final r = await mx.request('terminal.screen', {'tabId': tabId});
+  return (r as Map).cast<String, dynamic>();
+}
+
+/// O que mudou de [before] pra [now]: a tela inteira quando o tamanho mudou (ou
+/// não havia antes), só as linhas novas (`patch`, pares de índice e linha) quando
+/// não; `null` quando nada mudou.
+Map<String, dynamic>? screenChange(Map<String, dynamic>? before, Map<String, dynamic> now) {
+  final head = {for (final k in ['rows', 'cols', 'cursor', 'appCursor', 'bracketedPaste']) k: now[k]};
+  final lines = (now['lines'] as List?) ?? const [];
+  final old = before?['lines'] as List?;
+  if (before == null || old == null || before['rows'] != now['rows'] || before['cols'] != now['cols'] || old.length != lines.length) {
+    return {...head, 'lines': lines};
+  }
+  final patch = [
+    for (var i = 0; i < lines.length; i++)
+      if (lines[i] != old[i]) [i, lines[i]]
+  ];
+  final same = jsonEncode(before['cursor']) == jsonEncode(now['cursor']) &&
+      before['appCursor'] == now['appCursor'] &&
+      before['bracketedPaste'] == now['bracketedPaste'];
+  if (patch.isEmpty && same) return null;
+  return {...head, 'patch': patch};
+}
+
+Future<Object?> openScreen(Client c, String tabId) async {
+  sessionOf(tabId);
+  final first = await readScreen(tabId);
+  final s = screens.putIfAbsent(tabId, () => Screen(tabId));
+  // Quem já olhava recebe o que mudou até aqui: a base de todos passa a ser esta.
+  final change = screenChange(s.last, first);
+  if (change != null) {
+    change['tabId'] = tabId;
+    for (final w in s.watchers) {
+      w.send({'event': 'screen', 'data': change});
+    }
+  }
+  s.last = first;
+  s.watchers.add(c);
+  c.screens.add(tabId);
+  s.start();
+  return first;
+}
+
+void closeScreen(Client c, String tabId) {
+  c.screens.remove(tabId);
+  final s = screens[tabId];
+  if (s == null) return;
+  s.watchers.remove(c);
+  if (s.watchers.isEmpty) {
+    s.stop();
+    screens.remove(tabId);
+  }
 }
 
 Future<Object?> _maybe(String method) async {
