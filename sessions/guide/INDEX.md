@@ -9,4 +9,4 @@ do guia e a versão de patch subida em `sessions/maestria-plugin.json` (sem ela 
 - **Pedidos**: toda mensagem do William vira pedido(s) via `sessions_pedidos_register`; o status vem do plugin,
   não de você. → `pedidos.md`
 - **Despachar**: abrir sessão com `model: opus`, brief que se sustenta sozinho. → `despacho.md`
-- **Merge**: PR e merge sozinhos com a suíte completa verde. → `merge.md`
+- **Merge e deploy**: PR, merge e deploy sozinhos com a suíte completa verde e `/code-review` feito; pós-deploy, monitorar o cluster até confirmar sucesso. → `merge.md`
