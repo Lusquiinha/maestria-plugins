@@ -154,9 +154,23 @@ function createdPrs(p) {
   return urlsIn(typeof out === 'string' ? out : JSON.stringify(out || ''));
 }
 
+/** The task of a draft after Wiboor gave [state]: [wasOpen] once this conversation saw it not finished. */
+function taskSeen(task, state, finishedAt) {
+  const wasOpen = Boolean(task.wasOpen || (task.state && task.state !== 'FINISHED') || state !== 'FINISHED');
+  return { ...task, state, ...(finishedAt ? { finishedAt } : {}), ...(wasOpen ? { wasOpen } : {}) };
+}
+
+/** The facts of a report line in the shape `concluded` reads. */
+const factsOfLine = (l) => ({
+  prs: l.prs,
+  branch: l.branch,
+  start: l.start,
+  task: l.task ? { number: l.task, state: l.taskState, finishedAt: l.taskFinishedAt || null, wasOpen: Boolean(l.taskWasOpen) } : null,
+});
+
 /** Closed by someone (tab, panel, manager, cleanup, /clear): done, stopped or closed by the task and PR facts. */
-function closedOutcome({ prs = [], task = null, branch = '' }) {
-  if (concluded({ prs, task, branch })) return 'done';
+function closedOutcome({ prs = [], task = null, branch = '', start = null }) {
+  if (concluded({ prs, task, branch, start })) return 'done';
   const open = ownedPrs({ prs, branch }).some((p) => p.state === 'OPEN');
   if (open || (task && task.state === 'STARTED')) return 'stopped';
   return 'closed';
@@ -206,6 +220,8 @@ function lineOf(draft, { end, outcome, midTurn = false, rebootAt = null, by = ''
     name: draft.name || '',
     task: draft.task ? draft.task.number : null,
     taskState: draft.task ? draft.task.state || null : null,
+    ...(draft.task && draft.task.finishedAt ? { taskFinishedAt: draft.task.finishedAt } : {}),
+    ...(draft.task && draft.task.wasOpen ? { taskWasOpen: true } : {}),
     manager: draft.manager || '',
     mark: draft.mark || '',
     color: draft.color || null,
@@ -338,6 +354,8 @@ module.exports = {
   applyHook,
   addPrs,
   closedOutcome,
+  taskSeen,
+  factsOfLine,
   deathOf,
   lineOf,
   outcomeText,

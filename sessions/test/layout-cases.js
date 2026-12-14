@@ -28,7 +28,7 @@ const VARIANTS = [
       lastPrompt: LONG,
     },
   ],
-  ['done', {}, { task: { number: 'TASK#96437', state: 'FINISHED' }, lastPrompt: WORDS }],
+  ['done', {}, { task: { number: 'TASK#96437', state: 'FINISHED', wasOpen: true }, lastPrompt: WORDS }],
   ['question', { reply: { text: `${WORDS}\n${LONG}?`, at: min(9) } }, { lastPrompt: LONG }],
   ['turn', { reply: { text: `## ${LONG}\n${WORDS}`, at: min(12) } }, { lastPrompt: LONG }],
   ['running', { status: 'tool', activity: { lastTool: `npm test -- ${LONG}` } }, { lastPrompt: LONG, promptAt: min(1) }],

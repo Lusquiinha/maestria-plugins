@@ -112,12 +112,24 @@ const ownedPrs = (f, branch = '') => {
   return ((f && f.prs) || []).filter((p) => p.own || (Boolean(p.head) && p.head === mine));
 };
 
-/** Concluded by fact: the Wiboor task is finished, or every PR of its own is merged and none is open. */
+/** [at] (ms) is at or after the conversation's start; a stale branch's old task or PR is not. */
+const after = (at, start) => Boolean(start) && Number.isFinite(at) && at >= start;
+
+/** Its task finished in this conversation: Wiboor's finish time after its start, or it was seen not finished before. */
+const finishedHere = (f) => Boolean(f && f.task && f.task.state === 'FINISHED' && (after(f.task.finishedAt, f.start) || f.task.wasOpen));
+
+/** A PR of its own merged in this conversation: merge time after its start, or it was seen open before. */
+const mergedHere = (p, start) => p.state === 'MERGED' && (after(p.mergedAt, start) || Boolean(p.wasOpen));
+
+/**
+ * Concluded by fact: its Wiboor task finished, or every PR of its own is merged and none is open, after the conversation
+ * started. A branch left checked out on an old task finished weeks ago proves nothing.
+ */
 function concluded(f, branch = '') {
   if (!f) return false;
-  if (f.task && f.task.state === 'FINISHED') return true;
+  if (finishedHere(f)) return true;
   const prs = ownedPrs(f, branch);
-  return prs.length > 0 && prs.every((p) => p.state === 'MERGED');
+  return prs.length > 0 && prs.every((p) => mergedHere(p, f.start));
 }
 
 /** The reasons of Sua vez, by priority; the red ones count in the badge and in the manager chips. */
@@ -153,9 +165,8 @@ function stateOf(s, now = Date.now()) {
     const pr = open[open.length - 1];
     return yours('pr', `revisar/mergear PR ${prNumber(pr.url)}`.trim(), since, { pr: { url: pr.url, ci: pr.ci || 'none' } });
   }
-  if (concluded(f, s.branch))
-    return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
   const need = reply ? needsYouOf(reply.text) : '';
+  if (!need && concluded(f, s.branch)) return yours('done', finishedHere(f) ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
   if (need) return yours('question', `precisa de você: “${need.replace(/\s+/g, ' ').trim()}”`, since);
   const used = Boolean(reply || (f && f.promptAt) || (s.activity && s.activity.lastPrompt));
   return yours('turn', used ? 'terminou o turno' : 'esperando o primeiro pedido', since);
@@ -190,6 +201,7 @@ module.exports = {
   running,
   closable,
   concluded,
+  finishedHere,
   ownedPrs,
   cutOf,
   prNumber,

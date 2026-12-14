@@ -71,21 +71,27 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
     return { hashes, unpushed: hashes.filter((h) => local.has(h)) };
   }
 
-  /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none, head: its branch } of the PR [url]. */
+  /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none, head: its branch, mergedAt: ms } of the PR [url]. */
   const pr = cached(
     PR_TTL,
     async (url) => {
       const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup,headRefName']);
       if (r.code !== 0) return null;
       const j = JSON.parse(r.stdout);
-      return j.state
-        ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup), ...(j.headRefName ? { head: String(j.headRefName) } : {}) }
-        : null;
+      if (!j.state) return null;
+      const mergedAt = Date.parse(j.mergedAt);
+      return {
+        state: String(j.state).toUpperCase(),
+        ci: ciOf(j.statusCheckRollup),
+        ...(j.headRefName ? { head: String(j.headRefName) } : {}),
+        ...(Number.isFinite(mergedAt) ? { mergedAt } : {}),
+      };
     },
     now,
   );
 
-  const task = cached(
+  /** { state, finishedAt: ms } of the Wiboor task [ref] (TASK#123), or null. */
+  const taskInfo = cached(
     TASK_TTL,
     async (ref) => {
       const auth = wiboor();
@@ -94,12 +100,19 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
       const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}&count=50`, { [auth.header]: auth.value });
       const list = Array.isArray(j) ? j : (j && j.data) || [];
       const hit = list.find((t) => String(t.taskNumber) === number && (!t.type || String(t.type).toUpperCase() === type));
-      return hit ? String(hit.status || '').toUpperCase() || null : null;
+      const state = hit ? String(hit.status || '').toUpperCase() : '';
+      if (!state) return null;
+      const finishedAt = Date.parse(hit.finishedAt);
+      return { state, ...(Number.isFinite(finishedAt) ? { finishedAt } : {}) };
     },
     now,
   );
+  const task = async (ref) => {
+    const info = await taskInfo(ref);
+    return info ? info.state : null;
+  };
 
-  return { commits, pr, task, hasWiboor: () => Boolean(wiboor()) };
+  return { commits, pr, task, taskInfo, hasWiboor: () => Boolean(wiboor()) };
 }
 
 module.exports = { facts, readWiboor, wiboorConfigPath };

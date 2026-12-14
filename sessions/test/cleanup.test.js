@@ -29,7 +29,7 @@ test('one criterion: Sua vez for more than N days, every one listed and picked b
   kid('aberto', 'TASK#2 token');
   kid('semresposta', 'TASK#4 avaliação');
   const sessions = [
-    s('feito', 0, { title: 'TASK#1 CI do Drive', facts: { task: { number: 'TASK#1', state: 'FINISHED' }, prs: [], stopAt: NOW - 50 * HOUR } }),
+    s('feito', 0, { title: 'TASK#1 CI do Drive', facts: { task: { number: 'TASK#1', state: 'FINISHED', wasOpen: true }, prs: [], stopAt: NOW - 50 * HOUR } }),
     s('aberto', 0, { facts: { prs: [pr(40, 'OPEN', { own: true })], stopAt: NOW - 100 * HOUR } }),
     s('semresposta', 0, { reply: { text: 'Causa no **filtro** de data.', at: NOW - 80 * HOUR }, facts: { prs: [pr(9, 'OPEN')] } }),
     s('acabou', 120, { hibernated: false, exited: true, status: 'ended' }),

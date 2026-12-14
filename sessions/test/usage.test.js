@@ -38,7 +38,9 @@ test('after a compaction the context is what it left, until the next request', (
   const file = path.join(dir, 's.jsonl');
   const now = Date.parse('2026-12-12T12:00:00Z');
   const at = (min) => new Date(now - min * 60000).toISOString();
-  const boundary = (min, postTokens) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: `b${min}`, timestamp: at(min), compactMetadata: { preTokens: 126196, postTokens } }) + '\n';
+  const boundary = (min, postTokens) =>
+    JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: `b${min}`, timestamp: at(min), compactMetadata: { preTokens: 126196, postTokens } }) +
+    '\n';
   fs.writeFileSync(file, line('a', now - 30 * 60000, { input_tokens: 2, cache_read_input_tokens: 126000, output_tokens: 5 }) + boundary(20, 23720));
   const read = reader(
     () => file,
@@ -60,7 +62,10 @@ test('a compaction stamped before the last request still wins, and one without p
     () => now,
   );
   assert.equal(read('s', '/x').context, 126000);
-  fs.appendFileSync(file, sys('2026-12-12T12:00:00.000Z', { trigger: 'manual', preTokens: 126000, postTokens: 20000 }).replace('"uuid":"2026', '"uuid":"x2026'));
+  fs.appendFileSync(
+    file,
+    sys('2026-12-12T12:00:00.000Z', { trigger: 'manual', preTokens: 126000, postTokens: 20000 }).replace('"uuid":"2026', '"uuid":"x2026'),
+  );
   assert.equal(read('s', '/x').context, 20000);
 });
 

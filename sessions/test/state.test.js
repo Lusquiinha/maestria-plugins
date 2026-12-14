@@ -6,7 +6,16 @@ const { stateOf, staleOf, redOf, concluded, ownedPrs, asksQuestion, REASONS } = 
 
 const NOW = Date.parse('2026-12-09T12:00:00Z');
 const MIN = 60 * 1000;
-const PR = (n, state, ci = 'none', own = true) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci, ...(own ? { own } : {}) });
+const START = NOW - 60 * MIN;
+const PR = (n, state, ci = 'none', own = true) => ({
+  url: `https://github.com/o/r/pull/${n}`,
+  label: `#${n}`,
+  state,
+  ci,
+  ...(own ? { own } : {}),
+  ...(state === 'MERGED' ? { mergedAt: NOW - 10 * MIN } : {}),
+});
+const DONE = { number: 'TASK#1', state: 'FINISHED', finishedAt: NOW - 10 * MIN };
 
 const tab = (extra = {}, facts = {}) => ({
   id: 't',
@@ -14,7 +23,7 @@ const tab = (extra = {}, facts = {}) => ({
   title: 't',
   status: 'idle',
   sessionId: 's',
-  facts: { prs: [], lastEventAt: NOW - 5 * MIN, ...facts },
+  facts: { prs: [], start: START, lastEventAt: NOW - 5 * MIN, ...facts },
   ...extra,
 });
 const of = (s) => {
@@ -38,7 +47,7 @@ test('Rodando: a turn the hooks hold open, a working tab, or background agents a
   assert.equal(stateOf(tab({ status: 'tool' }, { promptAt: NOW - 3 * MIN }), NOW).since, NOW - 3 * MIN);
 });
 
-test('Sua vez reasons by priority: prompt, continue, error, open PR, concluded, question, turn ended', () => {
+test('Sua vez reasons by priority: prompt, continue, error, open PR, question, concluded, turn ended', () => {
   const interrupted = { interrupted: { cause: 'reboot', at: NOW - MIN, text: 'interrompida pelo reboot de 05/12 12:39 — continuar?' } };
   const error = { error: { text: 'rate limit', at: NOW - MIN } };
   const open = { prs: [PR(1, 'MERGED'), PR(149, 'OPEN', 'running')] };
@@ -53,7 +62,9 @@ test('Sua vez reasons by priority: prompt, continue, error, open PR, concluded, 
   const pr = stateOf(noError, NOW);
   assert.deepEqual([pr.reason.code, pr.reason.text, pr.reason.pr.ci, pr.reason.red], ['pr', 'revisar/mergear PR #149', 'running', true]);
   const merged = { ...noError, facts: { ...noError.facts, prs: [PR(1, 'MERGED')] } };
-  assert.deepEqual([...of(merged), stateOf(merged, NOW).reason.text], ['yours', 'done', false, 'concluiu: PRs mergeados']);
+  assert.deepEqual(of(merged), ['yours', 'question', true], 'a reply that asks something of you is never done');
+  const answered = { ...merged, reply: { text: 'Mergeado.', at: NOW - MIN } };
+  assert.deepEqual([...of(answered), stateOf(answered, NOW).reason.text], ['yours', 'done', false, 'concluiu: PRs mergeados']);
   const question = { ...merged, facts: { ...merged.facts, prs: [] } };
   assert.deepEqual(of(question), ['yours', 'question', true]);
   assert.deepEqual(of({ ...question, reply: { text: 'Pronto, testes verdes.', at: NOW - MIN } }), ['yours', 'turn', false]);
@@ -63,11 +74,11 @@ test('Sua vez reasons by priority: prompt, continue, error, open PR, concluded, 
 
 test('the reply kept by the hooks counts when the transcript gives none; a PR closed without merge is not concluded', () => {
   assert.deepEqual(of(tab({}, { lastReply: 'Qual dos dois?', replyAt: NOW - MIN })), ['yours', 'question', true]);
-  assert.equal(concluded({ prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }), false);
-  assert.equal(concluded({ prs: [PR(1, 'MERGED')] }), true);
-  assert.equal(concluded({ prs: [], task: { number: 'TASK#1', state: 'FINISHED' } }), true);
-  assert.equal(concluded({ prs: [PR(1, 'OPEN')], task: { number: 'TASK#1', state: 'FINISHED' } }), true);
-  assert.equal(concluded({ prs: [] }), false);
+  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }), false);
+  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED')] }), true);
+  assert.equal(concluded({ start: START, prs: [], task: DONE }), true);
+  assert.equal(concluded({ start: START, prs: [PR(1, 'OPEN')], task: DONE }), true);
+  assert.equal(concluded({ start: START, prs: [] }), false);
   assert.equal(concluded(null), false);
   assert.equal(asksQuestion('ok?'), true);
   assert.equal(asksQuestion('Veja https://x.io/?a=1 pronto.'), false);
@@ -108,8 +119,8 @@ test('only a PR of its own drives the reason and the conclusion: created by it, 
   assert.deepEqual(of(tab(reply, { branch: 'feature/x', prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'pr', true], 'the branch the draft kept');
   assert.deepEqual(of(tab({ ...reply, branch: 'feature/y' }, { prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'turn', false], 'another branch');
   assert.deepEqual(of(tab(reply, { prs: [{ ...other, own: true }] })), ['yours', 'pr', true], 'created or cited in a prompt');
-  assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false)] }), false, 'a merged PR of someone else concludes nothing');
-  assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false), PR(2, 'MERGED')] }), true);
+  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED', 'ok', false)] }), false, 'a merged PR of someone else concludes nothing');
+  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED', 'ok', false), PR(2, 'MERGED')] }), true);
   assert.deepEqual(
     ownedPrs({ branch: 'b', prs: [other, { ...other, url: 'u2', head: 'b' }, { ...other, url: 'u3', own: true }] }).map((p) => p.url),
     ['u2', 'u3'],
@@ -155,4 +166,21 @@ test('a reply that needs you (a question or a blocker) is red and quotes the sen
     assert.deepEqual(of(tab({}, { lastReply: calm, replyAt: NOW - MIN })), ['yours', 'turn', false], calm);
   }
   assert.deepEqual(of(tab({}, { lastReply: 'Estou sem acesso ao Grafana.', replyAt: NOW - MIN })), ['yours', 'question', true]);
+});
+
+test('a stale branch: a task or PR that ended before the conversation started concludes nothing', () => {
+  const reply = { reply: { text: 'Investiguei o ticket 91272: o aluno não recebeu o certificado.', at: NOW - MIN } };
+  const old = { number: 'TASK#92418', state: 'FINISHED', finishedAt: NOW - 18 * 24 * 60 * MIN };
+  assert.deepEqual(of(tab(reply, { task: old })), ['yours', 'turn', false], 'finished weeks ago, before this conversation');
+  assert.equal(concluded({ start: START, prs: [], task: old }), false);
+  assert.equal(concluded({ start: START, prs: [], task: { ...old, finishedAt: undefined } }), false, 'no finish time and never seen open');
+  assert.equal(concluded({ start: START, prs: [], task: { ...old, finishedAt: undefined, wasOpen: true } }), true, 'seen going to FINISHED');
+  assert.equal(concluded({ prs: [], task: DONE }), false, 'no start: only a seen transition counts');
+  const stalePr = { ...PR(9, 'MERGED'), mergedAt: START - 60 * MIN };
+  assert.equal(concluded({ start: START, branch: 'feature/TASK#92418', prs: [{ ...stalePr, own: false, head: 'feature/TASK#92418' }] }), false);
+  assert.equal(concluded({ start: START, prs: [{ ...stalePr, mergedAt: undefined }] }), false);
+  assert.equal(concluded({ start: START, prs: [{ ...stalePr, mergedAt: undefined, wasOpen: true }] }), true, 'seen open, then merged');
+  assert.deepEqual(of(tab(reply, { task: DONE })), ['yours', 'done', false], 'finished after the start');
+  const ask = { reply: { text: 'Investiguei. Reabro o ticket e respondo ao aluno?', at: NOW - MIN } };
+  assert.deepEqual(of(tab(ask, { task: DONE })), ['yours', 'question', true], 'asks something of you: never done');
 });
