@@ -33,11 +33,11 @@ const bare = (name) =>
     .trim();
 const tinted = (name, colorId, manager = false) => `${colorOf(colorId).mark} [${manager ? 'G' : 'S'}] ${bare(name)}`;
 
-/** links.json version 2 (sessions 2.0.0): nodes no longer keep the manager's card, the notice queue or its relay state. */
-const VERSION = 2;
-const DROPPED = ['card', 'events', 'relayedAt', 'inbox', 'seenPrs', 'interruptedAt'];
+/** links.json version 3 (sessions 4.0.0): the turn, held answers and report history left the nodes for lib/store.js. */
+const VERSION = 3;
+const DROPPED = ['card', 'events', 'relayedAt', 'inbox', 'seenPrs', 'interruptedAt', 'busy', 'busyAt', 'pending'];
 
-/** The nodes of an older links.json without the fields 2.0.0 dropped; [changed] says whether any node had one. */
+/** The nodes of an older links.json without the fields since dropped; [changed] says whether any node had one. */
 function migrate(nodes) {
   let changed = false;
   for (const n of Object.values(nodes)) {
@@ -56,13 +56,11 @@ class Links {
     this.now = now;
     this.nodes = { ...(data.nodes || {}) };
     this.seq = Number(data.seq) || 0;
-    this.history = Array.isArray(data.history) ? data.history : [];
-    this.migrated = !(Number(data.v) >= VERSION) && migrate(this.nodes);
+    this.migrated = !(Number(data.v) >= VERSION) && (migrate(this.nodes) || Array.isArray(data.history) || Number(data.v) < VERSION);
   }
 
-  /** [history] is only the closed tabs of before the reports, until the reports take them in. */
   toJSON() {
-    return { v: VERSION, nodes: this.nodes, seq: this.seq, ...(this.history.length ? { history: this.history } : {}) };
+    return { v: VERSION, nodes: this.nodes, seq: this.seq };
   }
 
   byTab(tabId) {

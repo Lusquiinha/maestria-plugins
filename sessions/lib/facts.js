@@ -1,5 +1,5 @@
 'use strict';
-// Facts a report line cites: commits from git, PR state from gh, task state from Wiboor. All async and cached; a failure is no fact.
+// The facts behind a done: PR state from gh and task state from Wiboor. Async and cached; a failure is no fact.
 
 const fs = require('fs');
 const os = require('os');
@@ -47,30 +47,6 @@ function cached(ttl, load, now) {
 
 /** [exec](cmd, args) resolves { code, stdout }; [fetcher](url, headers) resolves JSON. */
 function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConfigPath()), now = Date.now } = {}) {
-  const lines = (r) =>
-    r.code === 0
-      ? r.stdout
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean)
-      : [];
-
-  const emailOf = cached(10 * 60 * 1000, async (cwd) => lines(await exec('git', ['-C', cwd, 'config', 'user.email']))[0] || '', now);
-
-  /** The commits of [branch] in [cwd] since [since] by the local author, and which of them no remote has. */
-  async function commits(cwd, branch, since) {
-    if (!cwd || !since) return null;
-    const ref = branch || 'HEAD';
-    const email = await emailOf(cwd);
-    const range = [`--since=@${Math.floor(since / 1000)}`, ...(email ? [`--author=${email}`] : []), '--format=%h'];
-    const all = await exec('git', ['-C', cwd, 'log', ref, ...range]);
-    if (all.code !== 0) return null;
-    const hashes = lines(all);
-    if (!hashes.length) return { hashes, unpushed: [] };
-    const local = new Set(lines(await exec('git', ['-C', cwd, 'log', ref, '--not', '--remotes', ...range])));
-    return { hashes, unpushed: hashes.filter((h) => local.has(h)) };
-  }
-
   /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none, head: its branch, mergedAt: ms } of the PR [url]. */
   const pr = cached(
     PR_TTL,
@@ -90,7 +66,7 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
     now,
   );
 
-  /** { state, finishedAt: ms } of the Wiboor task [ref] (TASK#123), or null. */
+  /** { state, ref, finishedAt: ms } of the Wiboor task [ref] (TASK#123, or #123 when the type is unknown), or null. */
   const taskInfo = cached(
     TASK_TTL,
     async (ref) => {
@@ -99,20 +75,16 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
       const [type, number] = ref.split('#');
       const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}&count=50`, { [auth.header]: auth.value });
       const list = Array.isArray(j) ? j : (j && j.data) || [];
-      const hit = list.find((t) => String(t.taskNumber) === number && (!t.type || String(t.type).toUpperCase() === type));
+      const hit = list.find((t) => String(t.taskNumber) === number && (!type || !t.type || String(t.type).toUpperCase() === type));
       const state = hit ? String(hit.status || '').toUpperCase() : '';
       if (!state) return null;
       const finishedAt = Date.parse(hit.finishedAt);
-      return { state, ...(Number.isFinite(finishedAt) ? { finishedAt } : {}) };
+      const named = `${String(hit.type || type || 'TASK').toUpperCase()}#${number}`;
+      return { state, ref: named, ...(Number.isFinite(finishedAt) ? { finishedAt } : {}) };
     },
     now,
   );
-  const task = async (ref) => {
-    const info = await taskInfo(ref);
-    return info ? info.state : null;
-  };
-
-  return { commits, pr, task, taskInfo, hasWiboor: () => Boolean(wiboor()) };
+  return { pr, taskInfo };
 }
 
 module.exports = { facts, readWiboor, wiboorConfigPath };

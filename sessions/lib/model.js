@@ -1,7 +1,7 @@
 'use strict';
 // Opens a claude tab on a chosen model: the host's openClaude has no model option, so the plugin types /model into the fresh tab before the first prompt.
 
-const { RESTING } = require('./cards');
+const { RESTING } = require('./state');
 
 const READY_MS = 30 * 1000;
 const STEP_MS = 250;

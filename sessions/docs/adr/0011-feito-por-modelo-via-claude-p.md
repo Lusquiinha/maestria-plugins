@@ -1,6 +1,6 @@
 # ADR-0011: o feito por modelo é um `claude -p` no Haiku
 
-status: accepted (11/12/2026)
+status: superseded by ADR-0014 (accepted 11/12/2026)
 
 O host não dá ao plugin uma API de modelo. Os outros plugins da suíte (`git`, `escritorio`, `relatorio-do-dia`, `wiboor`)
 já chamam o `claude -p`, que usa o login do Claude Code do usuário, sem chave de API própria. O `lib/pedido-judge.js` faz o

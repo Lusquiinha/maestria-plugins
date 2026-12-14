@@ -2,15 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { Revival, CONTINUE, continueText } = require('../lib/revive');
-const { ReportStore } = require('../lib/report-store');
-const { Reporter } = require('../lib/reporter');
+const { Revival } = require('../lib/revive');
 const { Links } = require('../lib/links');
-const { cardData } = require('../lib/cards');
-const { sidebar } = require('../lib/tree');
+const { panel } = require('../lib/board');
 
 const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
 const iso = (ms) => {
@@ -20,7 +14,6 @@ const iso = (ms) => {
 };
 const MIN = 60 * 1000;
 const BOOT = at(5, 12, 39);
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-revive-'));
 const parked = (id, extra = {}) => ({
   id: `tab-${id}`,
   kind: 'claude',
@@ -125,89 +118,25 @@ test('a parked restored tab says why it stopped, and the one cut mid-turn asks t
   assert.equal(ptyd.interrupted.text, 'interrompida em 05/12 12:39 — continuar?');
 });
 
-test('the card of a conversation cut mid-turn waits on you with one click to continue', () => {
-  const r = new Revival({ request: async () => {}, list: async () => [], midTurn: () => true });
-  const [s] = r.mark([parked('busy', { hibernated: false, status: 'ready', statusLabel: 'Pronto' })]);
-  const ui = { clears: {}, writing: {}, staleMs: 0 };
-  const c = cardData({ key: `@${s.id}`, node: { name: 'busy', tabId: s.id, free: true }, session: s }, ui, BOOT + MIN);
-  assert.deepEqual([c.state, c.reasonCode, c.reason, c.badge, c.red], ['yours', 'continue', continueText(s.restored), 'Sua vez', true]);
-  assert.equal(c.canContinue, true);
-  assert.equal(c.acts.continue, `continue:@${s.id}`);
-  assert.equal(CONTINUE, 'continue de onde parou');
-});
-
-test('the sidebar never calls a restored tab "Encerrada" nor "Hibernada"', () => {
-  const r = new Revival({ request: async () => {}, list: async () => [], midTurn: (s) => s.sessionId === 'busy' });
-  const links = new Links({}, () => 1);
-  const g = links.add({ tabId: 'g', name: 'g', manager: true });
-  links.add({ tabId: 'tab-busy', parent: g, name: 'busy' });
-  const sessions = r.mark([{ id: 'g', kind: 'claude', title: 'g', status: 'idle', statusLabel: 'Ocioso' }, parked('busy'), parked('calm')]);
-  const items = sidebar(links, sessions, {}, BOOT + MIN).blocks.flatMap((b) => b.items || []);
-  assert.equal(
-    items.some((i) => /Encerrada|Hibernada/.test(i.subtitle || '')),
-    false,
+test('a conversation cut mid-turn needs you with "continuar"; a clean restored one does not', () => {
+  const links = new Links();
+  const store = { get: (sid) => ({ sessionId: sid, busy: sid === 'busy', lastEventAt: BOOT - MIN, prs: [], ignore: [] }) };
+  const r = new Revival({ request: async () => ({}), list: async () => [], midTurn: (s) => s.sessionId === 'busy' });
+  const fresh = () => [parked('busy', { hibernated: false, status: 'idle' }), parked('calm', { hibernated: false, status: 'idle' })];
+  const sessions = r.mark(fresh());
+  const cols = panel(links, sessions, { ...store, doneOn: () => [], daysBefore: () => [] }, {}, BOOT + MIN).cols;
+  const you = cols.find((c) => c.id === 'you').cards;
+  const busy = you.find((c) => c.title === 'busy');
+  assert.match(busy.line, /continuar\?$/);
+  assert.ok(busy.menu.some((m) => m.action === 'continue:busy'));
+  assert.ok(!you.find((c) => c.title === 'calm').menu.some((m) => m.action.startsWith('continue')));
+  r.drop('tab-busy');
+  const after = panel(
+    links,
+    r.mark(fresh()),
+    { ...store, get: (sid) => ({ ...store.get(sid), busy: false }), doneOn: () => [], daysBefore: () => [] },
+    {},
+    BOOT + MIN,
   );
-  assert.ok(items.some((i) => i.title === 'busy' && i.subtitle === 'Sua vez · interrompida pelo reboot de 05/12 12:39 — continuar?'));
-  assert.ok(items.some((i) => i.title === 'calm' && i.subtitle === 'interrompida pelo reboot de 05/12 12:39'));
-});
-
-test('the draft of a restored tab becomes the line of its death: a reboot at the boot, a ptyd death as interrupted or crash', () => {
-  const dir = tmp();
-  const now = clock(at(5, 9, 0));
-  const links = new Links({}, now);
-  const a = new Reporter({ store: new ReportStore(dir), links: () => links, now });
-  const live = (id) => ({ id: `tab-${id}`, kind: 'claude', title: id, sessionId: id, cwd: '/r', status: 'idle' });
-  a.observe(['busy', 'calm', 'mid', 'idle'].map(live));
-  now.add(MIN);
-  for (const id of ['busy', 'mid']) a.hook('UserPromptSubmit', { session_id: id, prompt: 'roda' }, live(id));
-
-  now.add(5 * MIN);
-  const b = new Reporter({ store: new ReportStore(dir), links: () => links, now });
-  const ptyd = { cause: 'ptyd', at: iso(at(5, 9, 3)), seenAt: iso(at(5, 9, 3)) };
-  const list = [parked('busy'), parked('calm'), parked('mid', { restored: ptyd }), parked('idle', { restored: ptyd })];
-  assert.equal(b.midTurnOf(list[0]), true);
-  assert.equal(b.midTurnOf(list[1]), false);
-  const ended = b.observe(list);
-  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.line.midTurn, e.closed]).sort(), [
-    ['busy', 'reboot', true, false],
-    ['calm', 'reboot', false, false],
-    ['idle', 'crash', false, false],
-    ['mid', 'interrupted', true, false],
-  ]);
-  assert.equal(ended.find((e) => e.line.sessionId === 'busy').line.end, BOOT);
-  assert.deepEqual(Object.keys(b.drafts), []);
-  assert.deepEqual(b.observe(list), [], 'a restored tab ends once');
-  assert.equal(b.midTurnOf(parked('busy', { hibernated: false, status: 'ready' })), true, 'after the wake the line still knows');
-  assert.equal(b.midTurnOf(parked('calm', { hibernated: false, status: 'ready' })), false);
-  const md = fs.readFileSync(path.join(dir, '2026-12-05.md'), 'utf8');
-  assert.doesNotMatch(md, /encerrada/i);
-});
-
-test('"não continuar" takes the cut conversation out of the continue reason', () => {
-  const r = new Revival({ request: async () => {}, list: async () => [], midTurn: () => true });
-  const raw = parked('busy', { hibernated: false, status: 'ready', statusLabel: 'Pronto' });
-  const ui = { clears: {}, writing: {}, staleMs: 0 };
-  const node = { name: 'busy', tabId: raw.id };
-  const [s] = r.mark([raw]);
-  const open = cardData({ key: 'k1', node, session: s }, ui, BOOT + MIN);
-  assert.ok(open.menu.some((m) => m.action === 'nocontinue:k1'));
-  r.drop(raw.id);
-  const [after] = r.mark([raw]);
-  assert.equal(after.interrupted, undefined);
-  assert.equal(cardData({ key: 'k1', node, session: after }, ui, BOOT + MIN).reasonCode, 'turn');
-});
-
-test('a restored tab that wakes and hibernates again before any prompt is not a second death', () => {
-  const dir = tmp();
-  const now = clock(at(5, 13, 0));
-  const links = new Links({}, now);
-  const r = new Reporter({ store: new ReportStore(dir), links: () => links, now });
-  r.observe([parked('calm')]);
-  assert.equal(new ReportStore(dir).readDay('2026-12-05').length, 1);
-  now.add(MIN);
-  r.hook('SessionStart', { session_id: 'calm' }, parked('calm', { hibernated: false, status: 'ready' }));
-  r.observe([parked('calm', { hibernated: false, status: 'ready' })]);
-  now.add(MIN);
-  assert.deepEqual(r.observe([parked('calm')]), []);
-  assert.equal(new ReportStore(dir).readDay('2026-12-05').length, 1);
+  assert.doesNotMatch(after.cols[0].cards.find((c) => c.title === 'busy').line, /continuar/);
 });

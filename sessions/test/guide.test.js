@@ -67,10 +67,9 @@ test('the hook command runs inside Maestria only, and never fails the session st
   assert.equal(sh(guide.command(file, '/nonexistent/node'), { ...inside, PATH: '' }, '{}'), '');
 });
 
-test('installs on SessionStart with its matcher, next to the reminder, and moves with the links file', () => {
+test('installs on SessionStart with its matcher and moves with the links file', () => {
   const file = path.join(tmp(), 'settings.json');
   const put = (links) => reminder.installHook(file, { event: 'SessionStart', matcher: guide.MATCHER, command: guide.command(links), mark: guide.MARK });
-  assert.equal(reminder.install(file), 'installed');
   assert.equal(put('/a/links.json'), 'installed');
   assert.equal(put('/a/links.json'), 'present');
   assert.equal(put('/b/links.json'), 'updated');
@@ -78,5 +77,4 @@ test('installs on SessionStart with its matcher, next to the reminder, and moves
   assert.equal(s.hooks.SessionStart.length, 1);
   assert.equal(s.hooks.SessionStart[0].matcher, 'resume|compact');
   assert.ok(s.hooks.SessionStart[0].hooks[0].command.includes('/b/links.json'));
-  assert.equal(s.hooks.UserPromptSubmit[0].hooks[0].command, reminder.COMMAND);
 });

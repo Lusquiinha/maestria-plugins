@@ -1,13 +1,11 @@
 'use strict';
-// main.js wires `tool.call` to handle(). ctx: { request, withFacts, home, cwd, tabId, isDir, links, sent, save, report, log } (the tests pass a fake).
+// main.js wires `tool.call` to handle(). ctx: { request, mark, stateOf, home, cwd, tabId, isDir, links, sent, save, guide, log } (the tests pass a fake).
 
 const path = require('path');
 const { tinted, colorOf, isOpen, bare } = require('./links');
 const { typeInto } = require('./wake');
-const { RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, plain } = require('./cards');
-const { stateOf, ownedPrs } = require('./state');
+const { RESTING, PROMPT, agentsOf, commandsOf, behindOf, behindText, running, plain, ownedPrs } = require('./state');
 const modelOf = require('./model');
-const pedidoTools = require('./pedido-tools');
 
 const CONFIRM_STEPS = 20;
 const CONFIRM_STEP_MS = 250;
@@ -31,7 +29,7 @@ function resolveCwd(cwd, { home, cwd: base, isDir }) {
 
 const sessionsOf = async (ctx) => {
   const list = (await ctx.request('sessions.list')) || [];
-  return ctx.withFacts ? ctx.withFacts(list) : list;
+  return ctx.mark ? ctx.mark(list) : list;
 };
 
 /** [tabId] as the caller gave it, or the tab that replaced it after a Maestria restart (tab ids change; the conversation does not). */
@@ -96,11 +94,10 @@ async function open({ cwd, name, prompt, model }, ctx) {
   });
 }
 
-function summary(s, links, sent, replyOf) {
+function summary(s, links, sent, ctx) {
   const key = links.byTab(s.id);
   const n = links.node(key);
   const parent = n && links.node(n.parent);
-  const act = s.activity || {};
   return {
     tabId: s.id,
     kind: s.kind,
@@ -116,16 +113,10 @@ function summary(s, links, sent, replyOf) {
     color: n ? colorOf(n.color).id : null,
     parentTabId: parent ? parent.tabId : null,
     manager: Boolean(n && n.manager),
-    lastPrompt: act.lastPrompt ?? null,
-    lastMessage: act.lastMessage ?? null,
-    ...factsOf(withReply(s, replyOf), n),
+    ...(s.kind === 'claude' ? factsOf(s, n, ctx) : {}),
     ...queuedOf(sent, s.id),
   };
 }
-
-/** The last reply joined to a stopped session, as the panel sees it (the state depends on it: a reply ending in a question). */
-const withReply = (s, replyOf) =>
-  replyOf && !s.reply && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: replyOf(s) } : s;
 
 /** The messages sent with sessions_send that the session has not taken as a prompt yet (no prompt hook seen for them). */
 function queuedOf(sent, tabId) {
@@ -142,42 +133,40 @@ const clip = (text) => {
   return t.length > TEXT ? `${t.slice(0, TEXT).join('')}…` : t.join('');
 };
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+const STATES = { you: 'needs_you', running: 'running', done: 'done' };
 
 /**
- * What the board shows of the session [s] (with its facts), for the manager: the state and reason deduced from facts,
- * the last prompt and reply, the PRs (own: the session created it, a prompt cited it or its head is the session's branch;
- * only those drive the reason), the task and the branch; [node] adds the question it asked the manager, if unanswered.
+ * What the board shows of the session [s], for the manager: its one state (needs_you, running or done), the state line,
+ * what was asked, the PRs (own: created by it, cited in a prompt to it, or on its branch; only those prove a done),
+ * the task and the images; [node] adds the question it asked the manager, if unanswered.
  */
-function factsOf(s, node) {
-  const st = stateOf(s);
-  const f = s.facts || {};
-  const asked = f.lastPrompt || (s.activity && s.activity.lastPrompt) || '';
-  const replied = (s.reply && s.reply.text) || f.lastReply || '';
-  const own = new Set(ownedPrs(f, s.branch).map((p) => p.url));
-  const prs = (f.prs || []).map((p) => ({ url: p.url, state: p.state || null, ci: p.ci || 'none', ...(own.has(p.url) ? { own: true } : {}) }));
+function factsOf(s, node, ctx) {
+  const { st, r } = ctx.stateOf ? ctx.stateOf(s) : { st: null, r: null };
+  if (!st) return {};
+  const own = new Set(r ? ownedPrs(r, s.branch).map((p) => p.url) : []);
+  const prs = ((r && r.prs) || []).map((p) => ({ url: p.url, state: p.state || null, ci: p.ci || 'none', ...(own.has(p.url) ? { own: true } : {}) }));
+  const asked = r ? r.asked || r.brief : '';
   return {
-    state: st.state,
-    ...(st.reason ? { reason: { code: st.reason.code, text: st.reason.text } } : {}),
+    state: STATES[st.col],
+    now: st.line,
     ...(st.since ? { since: iso(st.since) } : {}),
     ...(asked ? { asked: clip(asked) } : {}),
-    ...(replied ? { replied: clip(replied) } : {}),
     ...(prs.length ? { prs } : {}),
-    ...(f.task ? { task: { number: f.task.number, state: f.task.state || null } } : {}),
+    ...(r && r.task ? { task: { number: r.task.number, state: r.task.state || null } } : {}),
+    ...(r && r.images && r.images.length ? { images: r.images.slice(-5) } : {}),
     ...(node && node.asking ? { asksManager: node.asking.text } : {}),
   };
 }
 
 /** The fields a manager needs to act on a session, in compact JSON; `all: true` returns the full summary instead. */
-function lean(s, links, sent, replyOf) {
+function lean(s, links, sent, ctx) {
   const n = links.node(links.byTab(s.id));
-  const agents = agentsOf(s);
   return {
     tabId: s.id,
     title: bare(s.title),
-    ...factsOf(withReply(s, replyOf), n),
+    ...factsOf(s, n, ctx),
     ...(s.branch && !TRUNK.has(s.branch) ? { branch: s.branch } : {}),
-    ...(agents ? { backgroundAgents: agents } : {}),
-    ...(commandsOf(s) ? { backgroundCommands: true } : {}),
+    ...(behindOf(s) ? { background: behindText(s) } : {}),
     ...(sent && sent.status(s.id).queued.length ? { unconfirmedSends: sent.status(s.id).queued.map((m) => m.text) } : {}),
   };
 }
@@ -187,7 +176,7 @@ async function list({ all: everything, mine }, ctx) {
   const open = (await sessionsOf(ctx)).filter((s) => isOpen(s) && !s.embedded);
   if (ctx.links.reconcile(open)) ctx.save();
   if (everything) {
-    let out = open.map((s) => summary(s, ctx.links, ctx.sent, ctx.replyOf));
+    let out = open.map((s) => summary(s, ctx.links, ctx.sent, ctx));
     if (mine) out = out.filter((s) => s.parentTabId === ctx.tabId);
     return ok({ sessions: out });
   }
@@ -204,7 +193,7 @@ async function list({ all: everything, mine }, ctx) {
   const awake = claude.filter((s) => !s.hibernated);
   const sleeping = claude.length - awake.length;
   return ok({
-    sessions: awake.map((s) => lean(s, ctx.links, ctx.sent, ctx.replyOf)),
+    sessions: awake.map((s) => lean(s, ctx.links, ctx.sent, ctx)),
     ...(sleeping ? { hibernated: sleeping, note: 'hibernated sessions are left out; sessions_send wakes one by tabId, `all: true` lists them' } : {}),
   });
 }
@@ -299,20 +288,8 @@ async function close({ tabId: asked }, ctx) {
   if (!s.hibernated && !RESTING.has(s.status) && s.status !== 'ended') {
     throw new ToolError(`A sessão ${tabId} está ${s.statusLabel || s.status}; só fecha quando ela termina o turno e não está esperando o usuário.`);
   }
-  if (behindOf(s)) throw new ToolError(`A sessão ${tabId} ainda está ${behind(s)}; espere terminar.`);
-  const reply = s.reply || (ctx.replyOf ? ctx.replyOf(s) : null);
-  const entry = ctx.report.close({ ...s, reply }, `gerente ${bare(links.nodes[me].name)}`);
-  try {
-    await ctx.request('session.close', { tabId });
-  } catch (e) {
-    ctx.report.undo(entry);
-    throw e;
-  }
-  ctx.save();
-  const body = `${entry.name}: ${ctx.report.summary(entry.line)}`;
-  await ctx
-    .request('window.notify', { title: 'Sessão fechada pelo gerente', body })
-    .catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
+  if (behindOf(s)) throw new ToolError(`A sessão ${tabId} ainda está rodando em segundo plano (${behindText(s)}); espere terminar.`);
+  await ctx.request('session.close', { tabId });
   return ok({ ...moved(asked, tabId), closed: true });
 }
 
@@ -367,8 +344,6 @@ const HANDLERS = {
   sessions_rename: rename,
   sessions_close: (a, ctx) => each(a, ctx, close),
   sessions_ask_manager: askManager,
-  sessions_card: async () => ok({ ignored: true }),
-  ...Object.fromEntries(Object.entries(pedidoTools.HANDLERS).map(([name, fn]) => [name, async (a, ctx) => ok(await fn(a, ctx))])),
 };
 
 async function handle(name, args, ctx) {
@@ -378,7 +353,7 @@ async function handle(name, args, ctx) {
     return await fn(args || {}, ctx);
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    if (!(e instanceof ToolError) && !(e instanceof pedidoTools.PedidoError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
+    if (!(e instanceof ToolError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
     return fail(msg);
   }
 }

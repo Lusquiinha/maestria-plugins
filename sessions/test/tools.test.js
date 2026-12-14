@@ -2,29 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const tools = require('../lib/tools');
 const { Links } = require('../lib/links');
-const { Reporter } = require('../lib/reporter');
-const { ReportStore } = require('../lib/report-store');
-const { outcomeText } = require('../lib/reports');
+const { stateOf } = require('../lib/state');
 
-/** The report side of the context, as main.js wires it, on a store in a temporary folder. */
-function reportOf(links) {
-  const reporter = new Reporter({ store: new ReportStore(fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-tools-'))), links: () => links });
-  return {
-    reporter,
-    close: (s, by) => {
-      const h = reporter.close(s, by);
-      return { ...h, name: h.line.name };
-    },
-    undo: (h) => reporter.undo(h),
-    summary: outcomeText,
-    lines: () => reporter.store.readDay(reporter.store.days()[0] || 'none'),
-  };
-}
+/** A store record, as lib/store.js keeps it. */
+const record = (sessionId, over = {}) => ({ sessionId, start: 1, prs: [], task: null, images: [], ignore: [], asked: '', brief: '', lastEventAt: 0, ...over });
 
 function makeCtx(over = {}) {
   const calls = [];
@@ -46,9 +29,13 @@ function makeCtx(over = {}) {
       return null;
     },
     log: () => {},
+    records: {},
     ...over,
   };
-  if (!ctx.report) ctx.report = reportOf(ctx.links);
+  ctx.stateOf = (x) => {
+    const r = (x.sessionId && ctx.records[x.sessionId]) || null;
+    return { st: stateOf(x, r), r };
+  };
   return ctx;
 }
 
@@ -170,68 +157,67 @@ test('sessions_list defaults to the live claude sessions under the caller, with 
     { id: 'me', kind: 'claude', title: 'A', cwd: '/r', branch: 'main', status: 'idle', statusLabel: 'Parado', sessionId: 's1' },
     { id: 'tab2', kind: 'shell', title: 'B', cwd: '/r', exited: true },
     { id: 'tab3', kind: 'shell', title: 'C', cwd: '/r', embedded: true },
-    { id: 'tab9', kind: 'claude', title: 'D', cwd: '/s', status: 'waitingAnswer', needsYou: true, activity: { lastPrompt: 'faz', lastMessage: 'pergunta?' } },
+    { id: 'tab9', kind: 'claude', title: 'D', cwd: '/s', status: 'waitingAnswer', needsYou: true, sessionId: 's9' },
     { id: 'other', kind: 'claude', title: 'E', cwd: '/s', status: 'idle' },
     { id: 'sleepy', kind: 'claude', title: 'F', cwd: '/s', status: 'idle', hibernated: true },
   ];
-  const ctx = makeCtx({ sessions });
-  ctx.withFacts = (list) => list.map((x) => (x.id === 'tab9' ? { ...x, facts: { prs: [], lastEventAt: Date.parse('2026-12-09T10:00:00Z') } } : x));
+  const ctx = makeCtx({ sessions, records: { s9: record('s9', { asked: 'faz', lastEventAt: Date.parse('2026-12-09T10:00:00Z') }) } });
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   ctx.links.add({ tabId: 'sleepy', parent: ctx.links.byTab('me'), name: 'F' });
   const res = body(await tools.handle('sessions_list', {}, ctx));
-  assert.deepEqual(res.sessions, [
-    { tabId: 'tab9', title: 'D', state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz' },
-  ]);
+  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', state: 'needs_you', now: 'pergunta na aba', since: '2026-12-09T10:00:00.000Z', asked: 'faz' }]);
   assert.equal(res.hibernated, 1);
   assert.deepEqual(Object.keys(res).sort(), ['hibernated', 'note', 'sessions']);
 });
 
-test('sessions_list carries the reason, last prompt and reply, PRs with their own mark, task, branch and an open question to the manager', async () => {
-  const pr = (n, state, extra = {}) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok', ...extra });
+test('sessions_list carries the state line, what was asked, PRs with their own mark, task, images, branch and an open question to the manager', async () => {
+  const pr = (n, state, extra = {}) => ({ url: `https://github.com/o/r/pull/${n}`, state, ci: 'ok', ...extra });
   const sessions = [
     { id: 'me', kind: 'claude', title: 'g' },
-    { id: 'w', kind: 'claude', title: '▲ [S] TASK#7 w', status: 'idle', sessionId: 'sw', branch: 'feature/TASK#7' },
+    { id: 'w', kind: 'claude', title: '▲ [S] TASK#7 w', status: 'idle', sessionId: 'sw', branch: 'feature/TASK#7', backgroundCommands: true },
     { id: 'r', kind: 'claude', title: 'r', status: 'tool', sessionId: 'sr', branch: 'main' },
+    { id: 'd', kind: 'claude', title: 'd', status: 'idle', sessionId: 'sd' },
   ];
-  const ctx = makeCtx({
-    sessions,
-    replyOf: (x) => (x.id === 'w' ? { text: `Abri o PR.\n\n${'x'.repeat(400)}`, at: Date.parse('2026-12-09T11:00:00Z') } : null),
-  });
-  const facts = {
-    sw: {
-      lastPrompt: 'faz o export',
+  const records = {
+    sw: record('sw', {
+      asked: 'faz o export',
       prs: [pr(1, 'OPEN', { head: 'feature/TASK#7' }), pr(2, 'MERGED'), pr(3, 'OPEN', { own: true })],
       task: { number: 'TASK#7', state: 'STARTED' },
-      lastEventAt: 1,
-    },
-    sr: { lastPrompt: 'roda a suíte', busy: true, prs: [], promptAt: Date.parse('2026-12-09T11:30:00Z'), lastEventAt: Date.now() },
+      images: ['/tmp/a.png'],
+      stopAt: Date.parse('2026-12-09T11:00:00Z'),
+      lastEventAt: Date.now() - 2 * 3600 * 1000,
+    }),
+    sr: record('sr', { brief: 'roda a suíte', busy: true, lastTool: 'npm test', promptAt: Date.parse('2026-12-09T11:30:00Z'), lastEventAt: Date.now() }),
+    sd: record('sd', { asked: 'merge', done: { at: Date.parse('2026-12-09T12:00:00Z'), by: 'fact', text: 'PR #5 mergeado' } }),
   };
-  ctx.withFacts = (list) => list.map((x) => (facts[x.sessionId] ? { ...x, facts: facts[x.sessionId] } : x));
+  const ctx = makeCtx({ sessions, records });
   const g = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
   const w = ctx.links.add({ tabId: 'w', parent: g, name: 'w' });
   ctx.links.add({ tabId: 'r', parent: g, name: 'r' });
+  ctx.links.add({ tabId: 'd', parent: g, name: 'd' });
   ctx.links.nodes[w].asking = { at: 1, text: 'A ou B?' };
-  const list = body(await tools.handle('sessions_list', {}, ctx)).sessions;
-  const [ws, rs] = list;
-  assert.deepEqual(Object.keys(ws), ['tabId', 'title', 'state', 'reason', 'since', 'asked', 'replied', 'prs', 'task', 'asksManager', 'branch']);
+  const [ws, rs, ds] = body(await tools.handle('sessions_list', {}, ctx)).sessions;
+  assert.deepEqual(Object.keys(ws), ['tabId', 'title', 'state', 'now', 'since', 'asked', 'prs', 'task', 'images', 'asksManager', 'branch', 'background']);
   assert.deepEqual(
-    [ws.title, ws.state, ws.reason, ws.since, ws.asked],
-    ['TASK#7 w', 'yours', { code: 'pr', text: 'revisar/mergear PR #3' }, '2026-12-09T11:00:00.000Z', 'faz o export'],
+    [ws.title, ws.state, ws.now, ws.since, ws.asked],
+    ['TASK#7 w', 'needs_you', 'PR #3 aberto: revisar e mergear', '2026-12-09T11:00:00.000Z', 'faz o export'],
   );
-  assert.equal(ws.replied.length, 301, 'the reply is clipped');
-  assert.match(ws.replied, /^Abri o PR\. x+…$/);
   assert.deepEqual(ws.prs, [
     { url: 'https://github.com/o/r/pull/1', state: 'OPEN', ci: 'ok', own: true },
     { url: 'https://github.com/o/r/pull/2', state: 'MERGED', ci: 'ok' },
     { url: 'https://github.com/o/r/pull/3', state: 'OPEN', ci: 'ok', own: true },
   ]);
-  assert.deepEqual([ws.task, ws.asksManager, ws.branch], [{ number: 'TASK#7', state: 'STARTED' }, 'A ou B?', 'feature/TASK#7']);
+  assert.deepEqual(
+    [ws.task, ws.images, ws.asksManager, ws.branch, ws.background],
+    [{ number: 'TASK#7', state: 'STARTED' }, ['/tmp/a.png'], 'A ou B?', 'feature/TASK#7', 'shell'],
+  );
   assert.deepEqual(
     rs,
-    { tabId: 'r', title: 'r', state: 'running', since: '2026-12-09T11:30:00.000Z', asked: 'roda a suíte' },
-    'no trunk branch, no reason while it runs',
+    { tabId: 'r', title: 'r', state: 'running', now: 'npm test', since: '2026-12-09T11:30:00.000Z', asked: 'roda a suíte' },
+    'no trunk branch',
   );
-  for (const k of ['card', 'cardState', 'cardAuto', 'cardShows', 'answers', 'events', 'status', 'lastMessage']) assert.equal(k in ws, false, k);
+  assert.deepEqual([ds.state, ds.now], ['done', 'PR #5 mergeado']);
+  for (const k of ['reason', 'replied', 'card', 'status', 'lastMessage']) assert.equal(k in ws, false, k);
 });
 
 test('sessions_list with all: true returns every open tab with the full summary and the state from facts', async () => {
@@ -239,10 +225,9 @@ test('sessions_list with all: true returns every open tab with the full summary 
     { id: 'me', kind: 'claude', title: 'A', cwd: '/r', branch: 'main', status: 'idle', statusLabel: 'Parado', sessionId: 's1' },
     { id: 'tab2', kind: 'shell', title: 'B', cwd: '/r', exited: true },
     { id: 'tab3', kind: 'shell', title: 'C', cwd: '/r', embedded: true },
-    { id: 'tab9', kind: 'claude', title: 'D', cwd: '/s', status: 'waitingAnswer', needsYou: true, activity: { lastPrompt: 'faz', lastMessage: 'pergunta?' } },
+    { id: 'tab9', kind: 'claude', title: 'D', cwd: '/s', status: 'waitingAnswer', needsYou: true, sessionId: 's9' },
   ];
-  const ctx = makeCtx({ sessions });
-  ctx.withFacts = (list) => list.map((x) => (x.id === 'tab9' ? { ...x, facts: { prs: [], lastEventAt: Date.parse('2026-12-09T10:00:00Z') } } : x));
+  const ctx = makeCtx({ sessions, records: { s9: record('s9', { asked: 'faz', lastEventAt: Date.parse('2026-12-09T10:00:00Z') }) } });
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   const all = body(await tools.handle('sessions_list', { all: true }, ctx)).sessions;
   assert.deepEqual(
@@ -264,10 +249,8 @@ test('sessions_list with all: true returns every open tab with the full summary 
     color: 'red',
     parentTabId: 'me',
     manager: false,
-    lastPrompt: 'faz',
-    lastMessage: 'pergunta?',
-    state: 'yours',
-    reason: { code: 'prompt', text: 'pergunta na aba' },
+    state: 'needs_you',
+    now: 'pergunta na aba',
     since: '2026-12-09T10:00:00.000Z',
     asked: 'faz',
   });
@@ -358,41 +341,6 @@ test('sessions_close fecha só uma sessão da sua árvore que terminou o turno',
     assert.match(r.content[0].text, re);
   }
   assert.deepEqual(closed(), ['pronta', 'dorme']);
-  assert.deepEqual(
-    ctx.report
-      .lines()
-      .map((l) => [l.tabId, l.by, l.outcome])
-      .sort(),
-    [
-      ['dorme', 'gerente gerente', 'closed'],
-      ['pronta', 'gerente gerente', 'closed'],
-    ],
-  );
-  assert.deepEqual(
-    ctx.calls.filter((c) => c.method === 'window.notify').map((c) => c.params),
-    [
-      { title: 'Sessão fechada pelo gerente', body: 'p: encerrada pelo gerente' },
-      { title: 'Sessão fechada pelo gerente', body: 'd: encerrada pelo gerente' },
-    ],
-  );
-});
-
-test('a failed sessions_close leaves no report line', async () => {
-  const sessions = [
-    { id: 'me', kind: 'claude', title: 'g' },
-    { id: 'w', kind: 'claude', title: 'w', status: 'idle' },
-  ];
-  const ctx = makeCtx({ sessions });
-  const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
-  ctx.links.add({ tabId: 'w', parent: me, name: 'w' });
-  const request = ctx.request;
-  ctx.request = async (method, params) => {
-    if (method === 'session.close') throw new Error('a aba não fechou');
-    return request(method, params);
-  };
-  const r = await tools.handle('sessions_close', { tabId: 'w' }, ctx);
-  assert.equal(r.isError, true);
-  assert.deepEqual(ctx.report.lines(), []);
 });
 
 test('sessions_send confirms delivery by the prompt hook, also into a running turn, and lists what was never confirmed', async () => {
@@ -564,9 +512,9 @@ test('sessions_ask_manager that fails to type leaves no open question', async ()
   assert.equal(ctx.links.nodes[w].asking, undefined);
 });
 
-test('the obsolete sessions_card answers ok and does nothing, so old managers get no error', async () => {
-  const { handle } = require('../lib/tools');
-  const r = await handle('sessions_card', { tabId: 'x', state: 'done' }, {});
-  assert.ok(!r.isError);
-  assert.equal(r.content[0].text, '{"ignored":true}');
+test('sessions_card and the pedidos tools are gone in 4.0', async () => {
+  for (const name of ['sessions_card', 'sessions_pedidos_register', 'sessions_pedidos_attach']) {
+    const r = await tools.handle(name, {}, makeCtx());
+    assert.equal(r.isError, true, name);
+  }
 });

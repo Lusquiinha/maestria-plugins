@@ -2,7 +2,7 @@
 // Escrever numa aba hibernada: acorda, espera o Claude voltar e só então digita.
 
 const { bare } = require('./links');
-const { RESTING, PROMPT } = require('./cards');
+const { RESTING, PROMPT } = require('./state');
 
 // Under the host's 120 s tool timeout; right after a wake the host can briefly show the old process exited.
 const limits = { timeout: 90 * 1000, step: 1000, settle: 10 * 1000 };

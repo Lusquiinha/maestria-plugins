@@ -1,4 +1,5 @@
-// The manager's board: Sua vez and Rodando, one card per session, and the day's reports. The data comes from lib/cards.js and lib/report-view.js.
+// The board of sessions 4.0 (ADR-0014): the managers on top, then three columns, precisa de você, rodando and feito.
+// One card per session; the data comes from lib/board.js.
 
 import core.widgets;
 import maestria;
@@ -6,89 +7,54 @@ import maestria;
 widget root = Column(
   crossAxisAlignment: "stretch",
   children: [
-    Switch(),
     Top(),
-    Meta(),
-    Tell(),
-    Pending(),
     Container(height: 1.0, color: data.theme.border),
     Expanded(
-      child: switch data.editor.show {
-        true: Editor(),
-        default: Padding(
-          padding: [12.0, 12.0, 12.0, 0.0],
-          child: Row(
-            crossAxisAlignment: "stretch",
-            children: [
-              ...for col in data.cols:
-                Expanded(child: Lane(col: col)),
-              Expanded(child: Reports()),
-            ],
-          ),
+      child: Padding(
+        padding: [10.0, 10.0, 10.0, 0.0],
+        child: Row(
+          crossAxisAlignment: "stretch",
+          children: [
+            ...for col in data.cols:
+              Expanded(child: Lane(col: col)),
+          ],
         ),
-      },
+      ),
     ),
   ],
 );
 
 widget Top = Padding(
-  padding: [18.0, 12.0, 14.0, 12.0],
+  padding: [14.0, 10.0, 12.0, 10.0],
   child: Row(
     children: [
-      Dot(color: data.color, size: 11.0),
-      SizedBox(width: 10.0),
-      Text(text: data.name, maxLines: 1, overflow: "ellipsis", style: { fontSize: 16.0, fontWeight: "w600", color: data.theme.fg }),
-      SizedBox(width: 10.0),
       Expanded(
-        child: Text(
-          text: switch data.folder { "": data.total, default: [data.folder, " · ", data.total] },
-          maxLines: 1,
-          overflow: "ellipsis",
-          style: { fontSize: 12.5, color: data.theme.dim },
+        child: Wrap(
+          spacing: 6.0,
+          runSpacing: 6.0,
+          crossAxisAlignment: "center",
+          children: [
+            ...for m in data.managers:
+              ManagerChip(m: m),
+          ],
         ),
       ),
-      switch data.managerTab {
-        "": SizedBox(),
-        default: Btn(label: "aba do gerente", icon: "terminal", act: data.managerTab, kind: "sec"),
-      },
-      switch data.hasMenu {
-        true: Padding(padding: [6.0, 0.0, 0.0, 0.0], child: MenuButton(icon: "more", tooltip: "gerente", menu: data.menu, onMenu: event "act" {})),
+      switch data.boss.show {
+        true: Row(
+          mainAxisSize: "min",
+          children: [
+            Btn(label: data.boss.goLabel, icon: "terminal", act: data.boss.go),
+            SizedBox(width: 2.0),
+            MenuButton(icon: "more", tooltip: "gerente", menu: data.boss.menu, onMenu: event "act" {}),
+          ],
+        ),
         default: SizedBox(),
       },
+      SizedBox(width: 6.0),
+      Btn(label: "novo gerente", icon: "add", act: "novo"),
     ],
   ),
 );
-
-widget Meta = switch data.meta {
-  true: Padding(
-    padding: [18.0, 0.0, 14.0, 10.0],
-    child: Row(
-      children: [
-        Expanded(child: Text(text: data.usage, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.faint })),
-        switch data.clean {
-          "": SizedBox(),
-          default: Btn(label: data.clean, icon: "close", act: data.cleanAct, kind: "sec"),
-        },
-      ],
-    ),
-  ),
-  default: SizedBox(),
-};
-
-widget Switch = switch data.hasSwitch {
-  true: Padding(
-    padding: [14.0, 10.0, 14.0, 0.0],
-    child: Wrap(
-      spacing: 6.0,
-      runSpacing: 6.0,
-      children: [
-        ...for m in data.managers:
-          ManagerChip(m: m),
-      ],
-    ),
-  ),
-  default: SizedBox(),
-};
 
 widget ManagerChip = Pressable(
   radius: 6.0,
@@ -108,36 +74,14 @@ widget ManagerChip = Pressable(
         Dot(color: args.m.color, size: 8.0),
         SizedBox(width: 6.0),
         Text(text: args.m.name, style: { fontSize: 12.0, fontWeight: switch args.m.active { true: "w600", default: "w400" }, color: data.theme.fg }),
-        switch args.m.waiting {
+        switch args.m.count {
           "": SizedBox(),
-          default: Padding(padding: [6.0, 0.0, 0.0, 0.0], child: Pill(text: args.m.waiting, tone: "red")),
+          default: Padding(padding: [6.0, 0.0, 0.0, 0.0], child: Pill(text: args.m.count, tone: "red")),
         },
       ],
     ),
   ),
 );
-
-widget Tell = switch data.canTell {
-  true: Padding(
-    padding: [18.0, 0.0, 14.0, 12.0],
-    child: Expandable(
-      act: data.tell.expand,
-      can: true,
-      child: TextInput(
-        id: data.tell.input,
-        placeholder: "mensagem para o gerente",
-        clear: data.tell.clear,
-        autofocus: data.tell.focus,
-        fontSize: 12.5,
-        multiline: true,
-        maxLines: 15,
-        sendIcon: "send",
-        onSubmit: event "act" { a: data.tell.act },
-      ),
-    ),
-  ),
-  default: SizedBox(),
-};
 
 widget Lane = Padding(
   padding: [4.0, 0.0, 4.0, 0.0],
@@ -145,46 +89,34 @@ widget Lane = Padding(
     crossAxisAlignment: "stretch",
     children: [
       Padding(
-        padding: [4.0, 0.0, 4.0, 10.0],
+        padding: [2.0, 0.0, 2.0, 8.0],
         child: Row(
           children: [
-            Dot(color: switch args.col.tone { "red": data.theme.red, "accent": data.theme.accent, default: data.theme.faint }, size: 8.0),
-            SizedBox(width: 8.0),
-            Expanded(child: Text(text: args.col.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-            SizedBox(width: 8.0),
-            Pill(text: args.col.count, tone: args.col.tone),
-            switch args.col.calm {
-              "": SizedBox(),
-              default: Padding(padding: [4.0, 0.0, 0.0, 0.0], child: Pill(text: args.col.calm, tone: "faint")),
+            ToneDot(tone: args.col.tone, size: 7.0),
+            SizedBox(width: 7.0),
+            Expanded(child: Text(text: args.col.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, fontWeight: "w600", color: data.theme.fg })),
+            switch args.col.nav {
+              true: Days(col: args.col),
+              default: SizedBox(),
             },
+            Pill(text: args.col.count, tone: args.col.tone),
           ],
         ),
       ),
       Expanded(
         child: SingleChildScrollView(
-          id: args.col.state,
+          id: args.col.id,
           primary: false,
-          padding: [0.0, 0.0, 0.0, 16.0],
+          padding: [0.0, 0.0, 0.0, 14.0],
           child: Column(
             crossAxisAlignment: "stretch",
             children: [
-              switch args.col.isEmpty {
-                true: Padding(padding: [6.0, 4.0, 6.0, 4.0], child: Text(text: args.col.empty, style: { fontSize: 12.0, color: data.theme.faint })),
+              switch args.col.count {
+                "0": Padding(padding: [4.0, 4.0, 4.0, 4.0], child: Text(text: args.col.empty, style: { fontSize: 12.0, color: data.theme.faint })),
                 default: SizedBox(),
               },
               ...for c in args.col.cards:
                 Card(c: c),
-              switch args.col.stale {
-                "": SizedBox(),
-                default: Column(
-                  crossAxisAlignment: "stretch",
-                  children: [
-                    Fold(text: args.col.stale, act: args.col.staleAct),
-                    ...for c in args.col.staleCards:
-                      Card(c: c),
-                  ],
-                ),
-              },
             ],
           ),
         ),
@@ -193,341 +125,110 @@ widget Lane = Padding(
   ),
 );
 
-widget Fold = Pressable(
-  radius: 4.0,
-  hoverColor: data.theme.hover,
-  padding: [6.0, 4.0, 6.0, 4.0],
-  onTap: event "act" { a: args.act },
-  child: Row(
-    children: [
-      Glyph(icon: "chevron", size: 12.0, color: data.theme.faint),
-      SizedBox(width: 4.0),
-      Expanded(child: Text(text: args.text, style: { fontSize: 11.0, color: data.theme.faint })),
-    ],
-  ),
-);
-
-widget Box = Padding(
-  padding: [0.0, 0.0, 0.0, 10.0],
-  child: Container(
-    padding: args.pad,
-    decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Column(crossAxisAlignment: "stretch", children: args.children),
-  ),
-);
-
-// gpui stops wrapping at maxLines and paints the rest of the text past the box, so a text of more than one line is
-// not clamped here: lib/cards.js and lib/report-view.js cut it to a length instead (test/layout.test.js).
-// Layout D: manager mark, task and title; state and elapsed; what you asked; why it is your turn; what it answered or
-// is doing; branch, commits and PRs; the buttons. At the 220 px column nothing leaves the box (test/layout.test.js).
-widget Card = Box(
-  pad: [12.0, 10.0, 12.0, 10.0],
-  children: [
-    Wrap(
-      spacing: 8.0,
-      runSpacing: 4.0,
-      crossAxisAlignment: "center",
-      children: [
-        Head(c: args.c),
-        Row(
-          mainAxisSize: "min",
-          children: [
-            Pill(text: args.c.badge, tone: args.c.badgeTone),
-            SizedBox(width: 6.0),
-            Text(text: args.c.elapsed, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
-          ],
-        ),
-        switch args.c.resumed {
-          "": SizedBox(),
-          default: Pill(text: args.c.resumed, tone: "faint"),
-        },
-      ],
-    ),
-    switch args.c.hasAsked {
-      true: Field(label: "você pediu", text: args.c.asked, wrap: false),
-      default: SizedBox(),
-    },
-    switch args.c.hasReason {
-      true: Reason(c: args.c),
-      default: SizedBox(),
-    },
-    switch args.c.hasSaid {
-      true: Field(label: args.c.saidLabel, text: args.c.said, wrap: true),
-      default: SizedBox(),
-    },
-    switch args.c.context {
-      "": SizedBox(),
-      default: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.c.context, style: { fontSize: 11.5, color: data.theme.yellow, height: 1.35 })),
-    },
-    switch args.c.hasFooter {
-      true: Footer(c: args.c),
-      default: SizedBox(),
-    },
-    Buttons(c: args.c),
-    switch args.c.writing {
-      true: WriteBox(c: args.c),
-      default: SizedBox(),
-    },
-  ],
-);
-
-widget Head = Row(
+// The day of the "feito" column: an earlier day with a done, and forward again up to today.
+widget Days = Row(
   mainAxisSize: "min",
   children: [
-    Dot(color: args.c.color, size: 8.0),
-    SizedBox(width: 6.0),
-    switch args.c.task {
-      "": SizedBox(),
-      default: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Text(text: args.c.task, maxLines: 1, style: { fontSize: 11.0, color: data.theme.dim })),
-    },
-    Flexible(
-      child: Pressable(
-        radius: 4.0,
-        onTap: event "act" { a: args.c.acts.detail },
-        child: Text(text: args.c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
-      ),
-    ),
-  ],
-);
-
-widget Gap = Padding(padding: [0.0, 10.0, 0.0, 0.0], child: args.child);
-
-widget Field = Padding(
-  padding: [0.0, 8.0, 0.0, 0.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Text(text: args.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 10.5, fontWeight: "w600", color: data.theme.faint }),
-      switch args.wrap {
-        false: Text(text: args.text, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
-        default: Text(text: args.text, style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
-      },
-    ],
-  ),
-);
-
-widget Reason = Padding(
-  padding: [0.0, 8.0, 0.0, 0.0],
-  child: Container(
-    padding: [9.0, 5.0, 9.0, 5.0],
-    decoration: {
-      type: "box",
-      color: data.theme.hover,
-      border: [{ color: switch args.c.reasonTone { "red": data.theme.red, default: data.theme.border }, width: 3.0 }, { style: "none" }, { style: "none" }, { style: "none" }],
-    },
-    child: Text(text: args.c.reason, style: { fontSize: 12.0, fontWeight: "w500", color: data.theme.fg, height: 1.35 }),
-  ),
-);
-
-widget Footer = Padding(
-  padding: [0.0, 8.0, 0.0, 0.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      switch args.c.branch {
-        "": SizedBox(),
-        default: Row(
-          children: [
-            Glyph(icon: "branch", size: 12.0, color: data.theme.faint),
-            SizedBox(width: 4.0),
-            Expanded(child: Text(text: args.c.branch, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, fontFamily: data.theme.mono, color: data.theme.dim })),
-          ],
-        ),
-      },
-      Padding(
-        padding: [0.0, 4.0, 0.0, 0.0],
-        child: Wrap(
-          spacing: 5.0,
-          runSpacing: 5.0,
-          crossAxisAlignment: "center",
-          children: [
-            switch args.c.commits {
-              "": SizedBox(),
-              default: Row(mainAxisSize: "min", children: [Text(text: args.c.commits, style: { fontSize: 11.0, color: data.theme.dim })]),
-            },
-            ...for p in args.c.prs: Pr(p: p),
-          ],
-        ),
-      ),
-    ],
-  ),
-);
-
-widget Buttons = Padding(
-  padding: [0.0, 10.0, 0.0, 0.0],
-  child: Wrap(
-    spacing: 6.0,
-    runSpacing: 6.0,
-    crossAxisAlignment: "center",
-    children: [
-      Btn(label: "ir para a aba", icon: "terminal", act: args.c.acts.go, kind: "sec"),
-      switch args.c.canContinue {
-        true: Btn(label: "continuar", icon: "play", act: args.c.acts.continue, kind: "pri"),
-        default: SizedBox(),
-      },
-      switch args.c.hasMenu {
-        true: MenuButton(icon: "more", tooltip: "mais", menu: args.c.menu, onMenu: event "act" {}),
-        default: SizedBox(),
-      },
-    ],
-  ),
-);
-
-widget WriteBox = Padding(
-  padding: [0.0, 8.0, 0.0, 0.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Expandable(
-        act: args.c.acts.expandAnswer,
-        can: args.c.canExpand,
-        child: switch args.c.canPaste {
-          true: TextInput(
-            id: args.c.input,
-            placeholder: args.c.boxHint,
-            clear: args.c.clear,
-            fontSize: 12.5,
-            multiline: true,
-            maxLines: 15,
-            sendIcon: "send",
-            onSubmit: event "act" { a: args.c.boxAct },
-            onPasteImage: event "act" { a: args.c.acts.paste },
-          ),
-          default: TextInput(
-            id: args.c.input,
-            placeholder: args.c.boxHint,
-            clear: args.c.clear,
-            fontSize: 12.5,
-            multiline: true,
-            maxLines: 15,
-            sendIcon: "send",
-            onSubmit: event "act" { a: args.c.boxAct },
-          ),
-        },
-      ),
-      switch args.c.hasImages {
-        true: Padding(padding: [2.0, 4.0, 0.0, 0.0], child: Text(text: args.c.images, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.dim })),
-        default: SizedBox(),
-      },
-      switch args.c.hasSuggestion {
-        true: Suggestion(c: args.c),
-        default: SizedBox(),
-      },
-    ],
-  ),
-);
-
-// The box with the button that opens it in the big editor (Editor), where the same field id keeps the text.
-widget Expandable = Row(
-  crossAxisAlignment: "start",
-  children: [
-    Expanded(child: args.child),
-    switch args.can {
-      true: Padding(
-        padding: [4.0, 0.0, 0.0, 0.0],
-        child: Pressable(
-          radius: 6.0,
-          hoverColor: data.theme.hover,
-          tooltip: "abrir na caixa grande",
-          onTap: event "act" { a: args.act },
-          child: Padding(padding: [6.0, 6.0, 6.0, 6.0], child: Glyph(icon: "icons/expand.svg", size: 14.0, color: data.theme.dim)),
-        ),
-      ),
+    switch args.col.hasPrev {
+      true: IconButton(icon: "undo", tooltip: "dia anterior", size: 13.0, extent: 22.0, onPressed: event "act" { a: args.col.prev }),
       default: SizedBox(),
     },
+    switch args.col.hasNext {
+      true: IconButton(icon: "chevron", tooltip: "dia seguinte", size: 13.0, extent: 22.0, onPressed: event "act" { a: args.col.next }),
+      default: SizedBox(),
+    },
+    SizedBox(width: 4.0),
   ],
 );
 
-widget Editor = Padding(
-  padding: [18.0, 14.0, 18.0, 14.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Row(
-        children: [
-          Expanded(child: Text(text: data.editor.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.5, fontWeight: "w600", color: data.theme.fg })),
-          SizedBox(width: 8.0),
-          Btn(label: "recolher", icon: "icons/collapse.svg", act: data.editor.close, kind: "sec"),
-        ],
-      ),
-      SizedBox(height: 10.0),
-      Expanded(
-        child: SingleChildScrollView(
+// The card: who and the way to its tab on top, what you asked, the state now, the small facts, and the box to write.
+// gpui paints a long text past its box at maxLines, so every text here is one line, cut by lib/board.js and ellipsized.
+widget Card = Padding(
+  padding: [0.0, 0.0, 0.0, 8.0],
+  child: Container(
+    padding: [10.0, 7.0, 4.0, 9.0],
+    decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
+    child: Column(
+      crossAxisAlignment: "stretch",
+      children: [
+        Row(
+          children: [
+            Dot(color: args.c.color, size: 8.0),
+            SizedBox(width: 7.0),
+            Expanded(child: Text(text: args.c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
+            switch args.c.age {
+              "": SizedBox(),
+              default: Padding(padding: [6.0, 0.0, 2.0, 0.0], child: Text(text: args.c.age, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint })),
+            },
+            IconButton(icon: "terminal", tooltip: args.c.goTip, size: 14.0, extent: 24.0, onPressed: event "act" { a: args.c.go }),
+            switch args.c.hasMenu {
+              true: MenuButton(icon: "more", tooltip: "mais", menu: args.c.menu, onMenu: event "act" {}),
+              default: SizedBox(width: 4.0),
+            },
+          ],
+        ),
+        Padding(
+          padding: [15.0, 0.0, 6.0, 0.0],
           child: Column(
             crossAxisAlignment: "stretch",
             children: [
-              switch data.editor.canPaste {
-                true: TextInput(
-                  id: data.editor.input,
-                  placeholder: data.editor.hint,
-                  clear: data.editor.clear,
-                  fontSize: 13.5,
-                  multiline: true,
-                  maxLines: 30,
-                  sendIcon: "send",
-                  onSubmit: event "act" { a: data.editor.submit },
-                  onPasteImage: event "act" { a: data.editor.paste },
+              switch args.c.hasAsked {
+                true: Padding(
+                  padding: [0.0, 1.0, 0.0, 0.0],
+                  child: Row(
+                    children: [
+                      Text(text: "pediu", style: { fontSize: 10.5, fontWeight: "w600", color: data.theme.faint }),
+                      SizedBox(width: 6.0),
+                      Expanded(child: Text(text: args.c.asked, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
+                    ],
+                  ),
                 ),
-                default: TextInput(
-                  id: data.editor.input,
-                  placeholder: data.editor.hint,
-                  clear: data.editor.clear,
-                  fontSize: 13.5,
-                  multiline: true,
-                  maxLines: 30,
-                  sendIcon: "send",
-                  onSubmit: event "act" { a: data.editor.submit },
-                ),
+                default: SizedBox(),
               },
-              switch data.editor.hasImages {
-                true: Padding(padding: [2.0, 4.0, 0.0, 0.0], child: Text(text: data.editor.images, style: { fontSize: 11.0, color: data.theme.dim })),
+              Padding(
+                padding: [0.0, 5.0, 0.0, 0.0],
+                child: Row(
+                  children: [
+                    ToneDot(tone: args.c.tone, size: 6.0),
+                    SizedBox(width: 6.0),
+                    Expanded(child: Text(text: args.c.line, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg })),
+                  ],
+                ),
+              ),
+              switch args.c.hasChips {
+                true: Padding(
+                  padding: [0.0, 7.0, 0.0, 0.0],
+                  child: Wrap(
+                    spacing: 5.0,
+                    runSpacing: 5.0,
+                    children: [
+                      ...for k in args.c.chips:
+                        Chip(k: k),
+                    ],
+                  ),
+                ),
+                default: SizedBox(),
+              },
+              switch args.c.showInput {
+                true: Padding(
+                  padding: [0.0, 8.0, 0.0, 0.0],
+                  child: TextInput(
+                    id: args.c.input,
+                    placeholder: args.c.hint,
+                    clear: args.c.clear,
+                    fontSize: 12.0,
+                    multiline: true,
+                    maxLines: 6,
+                    sendIcon: "send",
+                    onSubmit: event "act" { a: args.c.send },
+                    onPasteImage: event "act" { a: args.c.paste },
+                  ),
+                ),
                 default: SizedBox(),
               },
             ],
           ),
         ),
-      ),
-    ],
-  ),
-);
-
-// The Claude suggestion as a chip under the box: one tap sends it as is; the placeholder already shows it.
-widget Suggestion = Padding(
-  padding: [0.0, 4.0, 0.0, 0.0],
-  child: Pressable(
-    radius: 10.0,
-    hoverColor: data.theme.hover,
-    tooltip: "enviar a sugestão do Claude",
-    onTap: event "act" { a: args.c.acts.suggest },
-    child: Container(
-      padding: [8.0, 2.0, 8.0, 2.0],
-      decoration: { type: "box", borderRadius: [{ x: 10.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-      child: Row(
-        children: [
-          Glyph(icon: "send", size: 11.0, color: data.theme.accent),
-          SizedBox(width: 5.0),
-          Expanded(child: Text(text: args.c.suggestion, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.dim })),
-        ],
-      ),
-    ),
-  ),
-);
-
-widget Pr = Pressable(
-  radius: 5.0,
-  hoverColor: data.theme.hover,
-  onTap: event "act" { a: args.p.act },
-  child: Container(
-    padding: [7.0, 3.0, 7.0, 3.0],
-    decoration: { type: "box", borderRadius: [{ x: 5.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Row(
-      mainAxisSize: "min",
-      children: [
-        Glyph(icon: "branch", size: 12.0, color: data.theme.green),
-        SizedBox(width: 5.0),
-        Text(text: args.p.label, style: { fontSize: 11.0, color: data.theme.fg }),
-        SizedBox(width: 5.0),
-        Dot(color: switch args.p.ci { "ok": data.theme.green, "running": data.theme.yellow, "failed": data.theme.red, default: data.theme.faint }, size: 6.0),
       ],
     ),
   ),
@@ -536,200 +237,39 @@ widget Pr = Pressable(
 widget Chip = Pressable(
   radius: 5.0,
   hoverColor: data.theme.hover,
-  onTap: event "act" { a: args.act },
+  onTap: event "act" { a: args.k.act },
   child: Container(
-    padding: [7.0, 3.0, 7.0, 3.0],
+    padding: [6.0, 2.0, 7.0, 2.0],
     decoration: { type: "box", borderRadius: [{ x: 5.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
     child: Row(
       mainAxisSize: "min",
       children: [
-        Glyph(icon: args.icon, size: 12.0, color: data.theme.dim),
-        SizedBox(width: 5.0),
-        Text(text: args.label, style: { fontSize: 11.0, color: data.theme.fg }),
+        Glyph(
+          icon: args.k.icon,
+          size: 11.0,
+          color: switch args.k.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, "purple": data.theme.purple, default: data.theme.faint },
+        ),
+        SizedBox(width: 4.0),
+        Text(text: args.k.label, style: { fontSize: 11.0, color: data.theme.dim }),
       ],
     ),
-  ),
-);
-
-widget Reports = Padding(
-  padding: [4.0, 0.0, 4.0, 0.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Padding(
-        padding: [4.0, 0.0, 4.0, 6.0],
-        child: Row(
-          children: [
-            Dot(color: data.theme.green, size: 8.0),
-            SizedBox(width: 8.0),
-            Expanded(child: Text(text: data.reports.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-            SizedBox(width: 8.0),
-            Pill(text: data.reports.count, tone: "green"),
-          ],
-        ),
-      ),
-      Padding(
-        padding: [4.0, 0.0, 4.0, 6.0],
-        child: Wrap(
-          spacing: 6.0,
-          runSpacing: 6.0,
-          crossAxisAlignment: "center",
-          children: [
-            Toggle(text: data.reports.prevLabel, act: data.reports.prev, active: false),
-            Row(mainAxisSize: "min", children: [Text(text: data.reports.day, style: { fontSize: 12.0, fontWeight: "w600", color: data.theme.fg })]),
-            switch data.reports.hasNext {
-              true: Toggle(text: data.reports.nextLabel, act: data.reports.next, active: false),
-              default: SizedBox(),
-            },
-            Chip(icon: "calendar", label: "escolher dia", act: data.reports.pick),
-          ],
-        ),
-      ),
-      switch data.reports.hasCounts {
-        true: Padding(
-          padding: [4.0, 0.0, 4.0, 8.0],
-          child: Wrap(
-            spacing: 5.0,
-            runSpacing: 5.0,
-            children: [
-              ...for c in data.reports.counts:
-                Pill(text: c.text, tone: c.tone),
-            ],
-          ),
-        ),
-        default: SizedBox(),
-      },
-      Expanded(
-        child: SingleChildScrollView(
-          id: "reports",
-          primary: false,
-          padding: [0.0, 0.0, 0.0, 16.0],
-          child: Column(
-            crossAxisAlignment: "stretch",
-            children: [
-              switch data.reports.isEmpty {
-                true: Padding(padding: [6.0, 4.0, 6.0, 4.0], child: Text(text: data.reports.empty, style: { fontSize: 12.0, color: data.theme.faint })),
-                default: SizedBox(),
-              },
-              ...for r in data.reports.rows:
-                ReportRow(r: r),
-              switch data.reports.more {
-                "": SizedBox(),
-                default: Padding(padding: [6.0, 4.0, 6.0, 4.0], child: Text(text: data.reports.more, style: { fontSize: 11.0, color: data.theme.faint })),
-              },
-            ],
-          ),
-        ),
-      ),
-    ],
-  ),
-);
-
-widget FactChip = Pressable(
-  radius: 5.0,
-  hoverColor: data.theme.hover,
-  onTap: event "act" { a: args.act },
-  child: Container(
-    padding: [7.0, 3.0, 7.0, 3.0],
-    decoration: { type: "box", borderRadius: [{ x: 5.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Row(
-      mainAxisSize: "min",
-      children: [
-        Glyph(icon: args.icon, size: 12.0, color: data.theme.dim),
-        SizedBox(width: 5.0),
-        Text(text: args.label, style: { fontSize: 11.0, color: data.theme.fg }),
-      ],
-    ),
-  ),
-);
-
-widget ReportRow = Box(
-  pad: [12.0, 10.0, 12.0, 10.0],
-  children: [
-    Row(
-      children: [
-        Text(text: args.r.time, style: { fontSize: 11.5, fontFamily: data.theme.mono, color: data.theme.dim }),
-        SizedBox(width: 6.0),
-        Text(text: args.r.mark, style: { fontSize: 11.0, color: data.theme.dim }),
-        Text(text: args.r.task, style: { fontSize: 11.0, color: data.theme.dim }),
-        SizedBox(width: 6.0),
-        Expanded(child: Text(text: args.r.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w500", color: data.theme.fg })),
-      ],
-    ),
-    Padding(
-      padding: [0.0, 6.0, 0.0, 0.0],
-      child: Column(
-        crossAxisAlignment: "start",
-        children: [
-          Pill(text: args.r.badge, tone: args.r.tone),
-          SizedBox(height: 4.0),
-          Text(text: args.r.by, style: { fontSize: 11.0, color: data.theme.faint }),
-        ],
-      ),
-    ),
-    switch args.r.hasGoal {
-      true: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.r.goal, style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 })),
-      default: SizedBox(),
-    },
-    switch args.r.hasReply {
-      true: Padding(padding: [0.0, 4.0, 0.0, 0.0], child: Text(text: args.r.reply, style: { fontSize: 11.5, color: data.theme.dim, height: 1.35 })),
-      default: SizedBox(),
-    },
-    switch args.r.hasFacts {
-      true: Padding(
-        padding: [0.0, 6.0, 0.0, 0.0],
-        child: Wrap(
-          spacing: 5.0,
-          runSpacing: 5.0,
-          children: [
-            ...for f in args.r.facts:
-              FactChip(icon: f.icon, label: f.label, act: f.act),
-          ],
-        ),
-      ),
-      default: SizedBox(),
-    },
-    switch args.r.canResume {
-      true: Gap(child: Wrap(spacing: 6.0, runSpacing: 6.0, children: [Btn(label: "retomar", icon: "play", act: args.r.resume, kind: "sec")])),
-      default: SizedBox(),
-    },
-  ],
-);
-
-widget Toggle = Pressable(
-  radius: 6.0,
-  hoverColor: data.theme.hover,
-  onTap: event "act" { a: args.act },
-  child: Container(
-    padding: [8.0, 3.0, 8.0, 3.0],
-    decoration: {
-      type: "box",
-      color: switch args.active { true: data.theme.hover, default: 0x00000000 },
-      borderRadius: [{ x: 6.0 }],
-      border: [{ color: switch args.active { true: data.theme.accent, default: data.theme.border }, width: 1.0 }],
-    },
-    child: Text(text: args.text, style: { fontSize: 11.5, color: data.theme.fg }),
   ),
 );
 
 widget Btn = Pressable(
   radius: 6.0,
-  color: switch args.kind { "pri": data.theme.accent, "ok": data.theme.green, default: data.theme.bg },
-  hoverColor: switch args.kind { "pri": data.theme.accent, "ok": data.theme.green, default: data.theme.hover },
+  color: data.theme.bg,
+  hoverColor: data.theme.hover,
   onTap: event "act" { a: args.act },
   child: Container(
-    padding: [11.0, 6.0, 11.0, 6.0],
-    decoration: {
-      type: "box",
-      borderRadius: [{ x: 6.0 }],
-      border: [{ color: switch args.kind { "sec": data.theme.border, "danger": data.theme.red, default: 0x00000000 }, width: 1.0 }],
-    },
+    padding: [10.0, 5.0, 10.0, 5.0],
+    decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
     child: Row(
       mainAxisSize: "min",
       children: [
-        Glyph(icon: args.icon, size: 13.0, color: switch args.kind { "pri": data.theme.onAccent, "ok": data.theme.onAccent, "danger": data.theme.red, default: data.theme.fg }),
+        Glyph(icon: args.icon, size: 13.0, color: data.theme.dim),
         SizedBox(width: 6.0),
-        Text(text: args.label, style: { fontSize: 12.0, fontWeight: "w500", color: switch args.kind { "pri": data.theme.onAccent, "ok": data.theme.onAccent, "danger": data.theme.red, default: data.theme.fg } }),
+        Text(text: args.label, style: { fontSize: 12.0, color: data.theme.fg }),
       ],
     ),
   ),
@@ -738,119 +278,24 @@ widget Btn = Pressable(
 widget Pill = Container(
   padding: [7.0, 1.0, 7.0, 1.0],
   decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 9.0 }] },
-  child: Text(text: args.text, style: { fontSize: 11.0, fontWeight: "w600", color: switch args.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, default: data.theme.faint } }),
+  child: Text(
+    text: args.text,
+    style: {
+      fontSize: 11.0,
+      fontWeight: "w600",
+      color: switch args.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, default: data.theme.faint },
+    },
+  ),
 );
 
 widget Dot = Container(width: args.size, height: args.size, decoration: { type: "box", color: args.color, shape: "circle" });
 
-widget detail = SingleChildScrollView(
-  primary: false,
-  padding: [22.0, 18.0, 22.0, 22.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Row(
-        children: [
-          Dot(color: data.card.color, size: 10.0),
-          SizedBox(width: 10.0),
-          Expanded(child: Text(text: data.title, style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg })),
-          SizedBox(width: 10.0),
-          Pill(text: data.card.badge, tone: data.card.badgeTone),
-          SizedBox(width: 8.0),
-          Text(text: data.card.elapsed, style: { fontSize: 12.0, color: data.theme.dim }),
-        ],
-      ),
-      SizedBox(height: 14.0),
-      Row(
-        crossAxisAlignment: "start",
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: "stretch",
-              children: [
-                switch data.card.hasReason {
-                  true: Column(
-                    crossAxisAlignment: "stretch",
-                    children: [
-                      Label(text: "SUA VEZ"),
-                      Text(text: data.card.reason, style: { fontSize: 15.0, fontWeight: "w600", color: data.theme.fg, height: 1.35 }),
-                      SizedBox(height: 16.0),
-                    ],
-                  ),
-                  default: SizedBox(),
-                },
-                Label(text: "VOCÊ PEDIU"),
-                Text(text: data.asked, style: { fontSize: 13.0, color: data.theme.fg, height: 1.45 }),
-                switch data.hasReply {
-                  true: Column(
-                    crossAxisAlignment: "stretch",
-                    children: [
-                      SizedBox(height: 16.0),
-                      Label(text: data.replyLabel),
-                      Container(
-                        padding: [12.0, 10.0, 12.0, 10.0],
-                        decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 6.0 }] },
-                        child: Text(text: data.reply, style: { fontSize: 12.5, color: data.theme.fg, height: 1.45 }),
-                      ),
-                    ],
-                  ),
-                  default: SizedBox(),
-                },
-                switch data.card.context {
-                  "": SizedBox(),
-                  default: Padding(padding: [0.0, 10.0, 0.0, 0.0], child: Text(text: data.card.context, style: { fontSize: 12.5, color: data.theme.yellow, height: 1.4 })),
-                },
-                switch data.card.hasFooter {
-                  true: Footer(c: data.card),
-                  default: SizedBox(),
-                },
-                Buttons(c: data.card),
-                switch data.card.writing {
-                  true: WriteBox(c: data.card),
-                  default: SizedBox(),
-                },
-              ],
-            ),
-          ),
-          SizedBox(width: 20.0),
-          SizedBox(
-            width: 240.0,
-            child: Column(
-              crossAxisAlignment: "stretch",
-              children: [
-                Label(text: "SESSÃO"),
-                ...for i in data.info:
-                  Padding(
-                    padding: [0.0, 0.0, 0.0, 8.0],
-                    child: Column(
-                      crossAxisAlignment: "stretch",
-                      children: [
-                        Text(text: i.k, style: { fontSize: 11.0, color: data.theme.faint }),
-                        Text(text: i.v, style: { fontSize: 12.0, color: data.theme.fg }),
-                      ],
-                    ),
-                  ),
-                switch data.hasTouched {
-                  true: Column(
-                    crossAxisAlignment: "stretch",
-                    children: [
-                      SizedBox(height: 8.0),
-                      Label(text: "ARQUIVOS MEXIDOS"),
-                      ...for f in data.touched:
-                        Text(text: f, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, fontFamily: data.theme.mono, color: data.theme.dim }),
-                    ],
-                  ),
-                  default: SizedBox(),
-                },
-              ],
-            ),
-          ),
-        ],
-      ),
-    ],
-  ),
+widget ToneDot = Dot(
+  size: args.size,
+  color: switch args.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, default: data.theme.faint },
 );
 
+// The images a session made, one at a time, with the arrow keys or the buttons.
 widget image = KeyListener(
   keys: ["left"],
   onKey: event "act" { a: data.prev },
@@ -868,410 +313,21 @@ widget image = KeyListener(
               child: Picture(path: data.path, width: 1200.0, height: 720.0, fit: "contain"),
             ),
           ),
-          switch data.many {
-            true: Padding(
-              padding: [12.0, 8.0, 12.0, 10.0],
-              child: Row(
-                mainAxisAlignment: "center",
-                children: [
-                  switch data.hasPrev { true: Btn(label: "anterior", icon: "chevron_left_rounded", act: data.prev, kind: "sec"), default: SizedBox(width: 96.0) },
-                  SizedBox(width: 14.0),
-                  Text(text: data.label, style: { fontSize: 12.0, color: data.theme.dim }),
-                  SizedBox(width: 14.0),
-                  switch data.hasNext { true: Btn(label: "próxima", icon: "chevron_right_rounded", act: data.next, kind: "sec"), default: SizedBox(width: 96.0) },
-                ],
-              ),
-            ),
-            default: SizedBox(),
-          },
-        ],
-      ),
-    ),
-  ),
-);
-
-widget Label = Padding(
-  padding: [0.0, 0.0, 0.0, 8.0],
-  child: Text(text: args.text, style: { fontSize: 10.5, fontWeight: "w600", color: data.theme.faint, letterSpacing: 0.6 }),
-);
-
-widget doctor = SingleChildScrollView(
-  primary: false,
-  padding: [22.0, 18.0, 22.0, 22.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: "start",
+          Padding(
+            padding: [12.0, 8.0, 12.0, 10.0],
+            child: Row(
+              mainAxisAlignment: "center",
               children: [
-                Text(text: data.summary, style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg }),
-                SizedBox(height: 2.0),
-                Text(text: data.counts, style: { fontSize: 12.0, color: data.theme.dim }),
+                switch data.hasPrev { true: Btn(label: "anterior", icon: "undo", act: data.prev), default: SizedBox(width: 96.0) },
+                SizedBox(width: 14.0),
+                Text(text: data.label, style: { fontSize: 12.0, color: data.theme.dim }),
+                SizedBox(width: 14.0),
+                switch data.hasNext { true: Btn(label: "próxima", icon: "chevron", act: data.next), default: SizedBox(width: 96.0) },
               ],
             ),
           ),
-          switch data.canFixAll {
-            true: Btn(label: data.fixAllLabel, icon: "check", act: "doctor-all", kind: "pri"),
-            default: SizedBox(),
-          },
-        ],
-      ),
-      SizedBox(height: 14.0),
-      switch data.isEmpty {
-        true: Text(text: "Nenhum gerente fechado com sessões abertas, nenhuma conversa sem hooks, nenhum arquivo solto.", style: { fontSize: 12.5, color: data.theme.dim }),
-        default: SizedBox(),
-      },
-      ...for f in data.findings: Finding(f: f),
-    ],
-  ),
-);
-
-widget Finding = Padding(
-  padding: [0.0, 0.0, 0.0, 8.0],
-  child: Container(
-    padding: [12.0, 10.0, 12.0, 10.0],
-    decoration: { type: "box", color: data.theme.bg, borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Row(
-      crossAxisAlignment: "start",
-      children: [
-        Padding(
-          padding: [0.0, 5.0, 0.0, 0.0],
-          child: Dot(color: switch args.f.tone { "red": data.theme.red, "yellow": data.theme.yellow, default: data.theme.faint }, size: 8.0),
-        ),
-        SizedBox(width: 10.0),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: "stretch",
-            children: [
-              Text(text: args.f.title, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg, height: 1.35 }),
-              SizedBox(height: 3.0),
-              Text(text: args.f.detail, style: { fontSize: 12.0, color: data.theme.dim, height: 1.4 }),
-            ],
-          ),
-        ),
-        switch args.f.hasFix {
-          true: Padding(padding: [10.0, 0.0, 0.0, 0.0], child: Btn(label: args.f.fixLabel, icon: "check", act: args.f.act, kind: "sec")),
-          default: SizedBox(),
-        },
-      ],
-    ),
-  ),
-);
-
-// "Fechar abas paradas": the data comes from lib/cleanup.js.
-widget cleanup = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    Padding(
-      padding: [22.0, 18.0, 22.0, 10.0],
-      child: Column(
-        crossAxisAlignment: "stretch",
-        children: [
-          Text(text: "Fechar abas paradas", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg }),
-          SizedBox(height: 4.0),
-          Text(text: data.criterion, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
-          SizedBox(height: 2.0),
-          Text(text: data.note, style: { fontSize: 12.0, color: data.theme.dim }),
-          SizedBox(height: 2.0),
-          Text(text: "Cada uma fechada vira linha dos relatórios, encerrada por você, com a última resposta, os PRs e o botão retomar.", style: { fontSize: 12.0, color: data.theme.dim }),
-        ],
-      ),
-    ),
-    Expanded(
-      child: SingleChildScrollView(
-        id: "cleanup",
-        primary: false,
-        padding: [22.0, 0.0, 22.0, 12.0],
-        child: Column(
-          crossAxisAlignment: "stretch",
-          children: [
-            switch data.isEmpty {
-              true: Text(text: data.empty, style: { fontSize: 12.5, color: data.theme.dim }),
-              default: CleanList(),
-            },
-          ],
-        ),
-      ),
-    ),
-    Container(height: 1.0, color: data.theme.border),
-    Padding(
-      padding: [22.0, 12.0, 22.0, 14.0],
-      child: Row(
-        children: [
-          Expanded(child: Text(text: data.summary, style: { fontSize: 12.0, color: data.theme.dim })),
-          Btn(label: "cancelar", icon: "close", act: "clean-cancel", kind: "sec"),
-          SizedBox(width: 8.0),
-          switch data.canRun {
-            true: Btn(label: data.run, icon: "check", act: "clean-run", kind: "pri"),
-            default: Btn(label: data.run, icon: "check", act: "", kind: "sec"),
-          },
-        ],
-      ),
-    ),
-  ],
-);
-
-widget CleanList = Container(
-  decoration: { type: "box", borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Container(
-        padding: [12.0, 9.0, 12.0, 9.0],
-        decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }] },
-        child: Row(
-          children: [
-            Check(on: data.all, act: "clean-all"),
-            SizedBox(width: 10.0),
-            Expanded(child: Text(text: data.allLabel, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-          ],
-        ),
-      ),
-      ...for c in data.items:
-        Container(
-          padding: [12.0, 8.0, 12.0, 8.0],
-          decoration: { type: "box", border: [{ style: "none" }, { color: data.theme.border, width: 1.0 }, { style: "none" }, { style: "none" }] },
-          child: Row(
-            children: [
-              Check(on: c.checked, act: c.act),
-              SizedBox(width: 10.0),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: "stretch",
-                  children: [
-                    Row(
-                      children: [
-                        Text(text: c.task, style: { fontSize: 11.0, color: data.theme.dim }),
-                        SizedBox(width: 6.0),
-                        Expanded(child: Text(text: c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.fg })),
-                      ],
-                    ),
-                    SizedBox(height: 2.0),
-                    Text(text: c.sub, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: switch c.red { true: data.theme.red, default: data.theme.dim } }),
-                  ],
-                ),
-              ),
-              SizedBox(width: 10.0),
-              Text(text: c.age, style: { fontSize: 11.5, fontFamily: data.theme.mono, color: data.theme.dim }),
-            ],
-          ),
-        ),
-    ],
-  ),
-);
-
-widget Check = Pressable(
-  radius: 4.0,
-  hoverColor: data.theme.hover,
-  onTap: event "act" { a: args.act },
-  child: Container(
-    width: 18.0,
-    height: 18.0,
-    alignment: { x: 0.0, y: 0.0 },
-    decoration: {
-      type: "box",
-      color: switch args.on { true: data.theme.accent, default: 0x00000000 },
-      borderRadius: [{ x: 4.0 }],
-      border: [{ color: switch args.on { true: data.theme.accent, default: data.theme.dim }, width: 1.5 }],
-    },
-    child: switch args.on {
-      true: Glyph(icon: "check", size: 12.0, color: data.theme.onAccent),
-      default: SizedBox(),
-    },
-  ),
-);
-
-// The manager's "Pendente": its open pedidos on top of its panel, the ones open for more than 24 h first and in red
-// (lib/pedidos-view.js). ✓ marks one done by you; the chip opens the Pedidos screen.
-widget Pending = switch data.pending.show {
-  true: Padding(
-    padding: [14.0, 0.0, 14.0, 10.0],
-    child: Container(
-      padding: [10.0, 8.0, 10.0, 8.0],
-      decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-      child: Column(
-        crossAxisAlignment: "stretch",
-        children: [
-          Wrap(
-            spacing: 8.0,
-            runSpacing: 6.0,
-            crossAxisAlignment: "center",
-            children: [
-              Row(
-                mainAxisSize: "min",
-                children: [
-                  Text(text: "Pendente", style: { fontSize: 12.5, fontWeight: "w600", color: data.theme.fg }),
-                  SizedBox(width: 6.0),
-                  Pill(text: data.pending.count, tone: "faint"),
-                ],
-              ),
-              Chip(icon: "check", label: "tela de pedidos", act: "pedidos"),
-            ],
-          ),
-          SizedBox(height: 4.0),
-          ...for r in data.pending.rows:
-            PendingRow(r: r),
-          switch data.pending.hasMore {
-            true: Fold(text: data.pending.more, act: "pedidos"),
-            default: SizedBox(),
-          },
         ],
       ),
     ),
   ),
-  default: SizedBox(),
-};
-
-widget PendingRow = Padding(
-  padding: [0.0, 4.0, 0.0, 0.0],
-  child: Wrap(
-    spacing: 6.0,
-    runSpacing: 2.0,
-    crossAxisAlignment: "center",
-    children: [
-      Row(
-        mainAxisSize: "min",
-        children: [
-          Dot(color: switch args.r.red { true: data.theme.red, default: data.theme.faint }, size: 7.0),
-          SizedBox(width: 6.0),
-          Flexible(
-            child: Text(
-              text: args.r.title,
-              maxLines: 1,
-              overflow: "ellipsis",
-              style: { fontSize: 12.0, color: switch args.r.red { true: data.theme.red, default: data.theme.fg } },
-            ),
-          ),
-        ],
-      ),
-      Row(
-        mainAxisSize: "min",
-        children: [
-          Pill(text: args.r.badge, tone: args.r.badgeTone),
-          SizedBox(width: 4.0),
-          IconButton(icon: "check", tooltip: "feito", size: 13.0, extent: 24.0, onPressed: event "act" { a: args.r.act }),
-        ],
-      ),
-    ],
-  ),
-);
-
-// The Pedidos screen: every manager's pedidos in Precisa de você, Fazendo and Feito hoje, the ones open for more than
-// 24 h in red on top (lib/pedidos-view.js). At the 220 px column nothing leaves the box (test/layout.test.js).
-widget pedidos = SingleChildScrollView(
-  id: "pedidos",
-  primary: false,
-  padding: [14.0, 14.0, 14.0, 22.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Text(text: "Pedidos", maxLines: 1, overflow: "ellipsis", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg }),
-      SizedBox(height: 2.0),
-      Text(text: data.summary, style: { fontSize: 12.0, color: data.theme.dim }),
-      SizedBox(height: 14.0),
-      ...for g in data.groups:
-        PedidoGroup(g: g),
-    ],
-  ),
-);
-
-widget PedidoGroup = Padding(
-  padding: [0.0, 0.0, 0.0, 14.0],
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Padding(
-        padding: [4.0, 0.0, 4.0, 8.0],
-        child: Row(
-          children: [
-            Dot(color: switch args.g.tone { "red": data.theme.red, "yellow": data.theme.yellow, "accent": data.theme.accent, "green": data.theme.green, default: data.theme.faint }, size: 8.0),
-            SizedBox(width: 8.0),
-            Expanded(child: Text(text: args.g.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-            SizedBox(width: 8.0),
-            Pill(text: args.g.count, tone: args.g.tone),
-          ],
-        ),
-      ),
-      switch args.g.isEmpty {
-        true: Padding(padding: [6.0, 0.0, 6.0, 4.0], child: Text(text: args.g.empty, style: { fontSize: 12.0, color: data.theme.faint })),
-        default: SizedBox(),
-      },
-      ...for i in args.g.items:
-        PedidoCard(i: i),
-    ],
-  ),
-);
-
-widget PedidoCard = Padding(
-  padding: [0.0, 0.0, 0.0, 8.0],
-  child: Container(
-    padding: [12.0, 10.0, 12.0, 10.0],
-    decoration: {
-      type: "box",
-      color: data.theme.sidebar,
-      borderRadius: [{ x: 8.0 }],
-      border: [{ color: switch args.i.red { true: data.theme.red, default: data.theme.border }, width: 1.0 }],
-    },
-    child: Column(
-      crossAxisAlignment: "stretch",
-      children: [
-        Wrap(
-          spacing: 8.0,
-          runSpacing: 4.0,
-          crossAxisAlignment: "center",
-          children: [
-            PedidoHead(i: args.i),
-            Pill(text: args.i.badge, tone: args.i.badgeTone),
-            Text(text: args.i.elapsed, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
-          ],
-        ),
-        Padding(
-          padding: [0.0, 4.0, 0.0, 0.0],
-          child: Text(text: args.i.manager, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.faint }),
-        ),
-        switch args.i.hasText {
-          true: Padding(
-            padding: [0.0, 6.0, 0.0, 0.0],
-            child: Text(text: args.i.text, style: { fontSize: 12.0, height: 1.35, color: switch args.i.textTone { "fg": data.theme.fg, default: data.theme.dim } }),
-          ),
-          default: SizedBox(),
-        },
-        Gap(
-          child: Wrap(
-            spacing: 6.0,
-            runSpacing: 6.0,
-            children: [
-              switch args.i.go {
-                "": SizedBox(),
-                default: Btn(label: "ir para a aba", icon: "terminal", act: args.i.go, kind: "sec"),
-              },
-              switch args.i.confirm {
-                "": SizedBox(),
-                default: Btn(label: "confirmar ✓", icon: "check", act: args.i.confirm, kind: "sec"),
-              },
-              Btn(label: args.i.toggleLabel, icon: "check", act: args.i.toggle, kind: "sec"),
-            ],
-          ),
-        ),
-      ],
-    ),
-  ),
-);
-
-widget PedidoHead = Row(
-  mainAxisSize: "min",
-  children: [
-    Dot(color: args.i.color, size: 8.0),
-    SizedBox(width: 6.0),
-    switch args.i.task {
-      "": SizedBox(),
-      default: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Text(text: args.i.task, maxLines: 1, style: { fontSize: 11.0, color: data.theme.dim })),
-    },
-    Flexible(
-      child: Text(text: args.i.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
-    ),
-  ],
 );

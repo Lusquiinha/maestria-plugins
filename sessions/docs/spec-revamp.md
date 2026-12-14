@@ -1,5 +1,7 @@
 # Spec: revamp do plugin sessions
 
+> Histórico: este é o desenho da 2.x/3.x. A 4.0 o substitui (ADR-0014).
+
 Versão de partida: sessions 1.8.0 (PR #34). Entrevista com o William em 04–09/12/2026; desenho no doop
 (canvas "Maestria · sessions revamp", https://doop.design/c/2CATUAebrx: quadro, relatórios e cartão de 220 px).
 

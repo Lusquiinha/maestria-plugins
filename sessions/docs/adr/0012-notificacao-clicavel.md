@@ -1,6 +1,6 @@
 # ADR-0012: notificação clicável pelo notify-send, complemento da ADR-0005
 
-status: accepted (11/12/2026)
+status: superseded by ADR-0014 (accepted 11/12/2026)
 
 O `window.notify` do MaestrIA-rs só roda `notify-send -a maestria -- título corpo` e não devolve o clique, e o
 MaestrIA-rs não muda (ADR-0004). No Linux o plugin dispara a notificação ele mesmo, com

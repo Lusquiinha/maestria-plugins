@@ -6,7 +6,7 @@ do guia e a versão de patch subida em `sessions/maestria-plugin.json` (sem ela 
 `guide: ...`, e faça o merge na hora (`gh pr create` e `gh pr merge`), porque push direto na main é bloqueado.
 
 - **Falar com o William**: português, curto, definitivo, uma linha por sessão, sem recapitular. → `fala.md`
-- **Pedidos**: toda mensagem do William vira pedido(s) via `sessions_pedidos_register`; o status vem do plugin,
-  não de você. → `pedidos.md`
+- **Estado das sessões**: vem do plugin, por fato. Precisa de você, rodando ou feito; feito só com prova (PR dela
+  mergeado ou task que ela iniciou finalizada, depois do início) ou um clique do William. Não registre nada.
 - **Despachar**: abrir sessão com `model: opus`, brief que se sustenta sozinho. → `despacho.md`
 - **Merge e deploy**: PR, merge e deploy sozinhos com a suíte completa verde e `/code-review` feito; pós-deploy, monitorar o cluster até confirmar sucesso. → `merge.md`

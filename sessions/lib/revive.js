@@ -29,7 +29,7 @@ const continueOf = (s) => Boolean(s && s.interrupted && !s.needsYou && s.status 
 class Revival {
   /**
    * [request](method, params) and [list]() talk to the app; [midTurn](session) says whether the restored conversation was
-   * in a turn when it died (the hooks' busy, kept in the report draft or line); [resumed](sessionId) marks its report line.
+   * in a turn when it died (the hooks' busy, kept in its record); [resumed](sessionId) is told when one wakes.
    */
   constructor({
     request,
