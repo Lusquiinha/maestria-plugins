@@ -1,6 +1,6 @@
 # ADR-0013: concluir por fato só vale para o que terminou depois que a conversa começou
 
-status: accepted (14/12/2026)
+status: superseded by ADR-0014 (accepted 14/12/2026)
 
 Uma conversa conclui por fato (motivo "concluiu", aba que fecha sozinha, desfecho "concluiu" nos relatórios) só quando o
 fato aconteceu durante ela: a task do Wiboor foi finalizada depois do início da conversa (`finishedAt` do Wiboor, não o

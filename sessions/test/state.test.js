@@ -2,185 +2,104 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { stateOf, staleOf, redOf, concluded, ownedPrs, asksQuestion, REASONS } = require('../lib/state');
+const { stateOf, proofOf, needsYouOf } = require('../lib/state');
 
-const NOW = Date.parse('2026-12-09T12:00:00Z');
-const MIN = 60 * 1000;
-const START = NOW - 60 * MIN;
-const PR = (n, state, ci = 'none', own = true) => ({
-  url: `https://github.com/o/r/pull/${n}`,
-  label: `#${n}`,
-  state,
-  ci,
-  ...(own ? { own } : {}),
-  ...(state === 'MERGED' ? { mergedAt: NOW - 10 * MIN } : {}),
+const NOW = Date.parse('2026-12-14T15:00:00');
+const START = Date.parse('2026-12-14T09:00:00');
+const HOUR = 3600 * 1000;
+const tab = (over = {}) => ({ id: 't', kind: 'claude', sessionId: 's', status: 'idle', branch: 'feature/TASK#7', ...over });
+const rec = (over = {}) => ({ sessionId: 's', start: START, prs: [], task: null, ignore: [], reply: '', lastEventAt: NOW - HOUR, stopAt: NOW - HOUR, ...over });
+const pr = (n, state, over = {}) => ({ url: `https://github.com/o/r/pull/${n}`, state, ...over });
+
+test('a task finished before the conversation began is no proof: the stale branch of BUG#96971 stays on you', () => {
+  const stale = rec({ task: { number: 'TASK#92418', state: 'FINISHED', finishedAt: START - 20 * 24 * HOUR } });
+  assert.equal(proofOf(stale), null);
+  assert.equal(stateOf(tab(), stale, NOW).col, 'you');
+  const here = rec({ task: { number: 'TASK#7', state: 'FINISHED', finishedAt: START + HOUR } });
+  assert.deepEqual(proofOf(here), { key: 'task:TASK#7', text: 'TASK#7 finalizada' });
+  const seenOpen = rec({ task: { number: 'TASK#7', state: 'FINISHED', wasOpen: true } });
+  assert.equal(stateOf(tab(), seenOpen, NOW).code, 'proof');
 });
-const DONE = { number: 'TASK#1', state: 'FINISHED', finishedAt: NOW - 10 * MIN };
 
-const tab = (extra = {}, facts = {}) => ({
-  id: 't',
-  kind: 'claude',
-  title: 't',
-  status: 'idle',
-  sessionId: 's',
-  facts: { prs: [], start: START, lastEventAt: NOW - 5 * MIN, ...facts },
-  ...extra,
+test('every PR of its own merged after it began proves done; a cited PR, an old merge or one still open does not', () => {
+  assert.equal(proofOf(rec({ prs: [pr(1, 'MERGED', { own: true, mergedAt: START + HOUR })] })).text, 'PR #1 mergeado');
+  assert.equal(
+    proofOf(rec({ prs: [pr(1, 'MERGED', { head: 'feature/TASK#7', mergedAt: START + HOUR })] }), 'feature/TASK#7').text,
+    'PR #1 mergeado',
+    'its branch',
+  );
+  assert.equal(proofOf(rec({ prs: [pr(1, 'MERGED', { mergedAt: START + HOUR })] })), null, 'only cited in a reply');
+  assert.equal(proofOf(rec({ prs: [pr(1, 'MERGED', { own: true, mergedAt: START - HOUR })] })), null, 'merged before it began');
+  assert.equal(proofOf(rec({ prs: [pr(1, 'MERGED', { own: true, wasOpen: true })] })).text, 'PR #1 mergeado', 'seen open first');
+  const mixed = rec({ prs: [pr(1, 'MERGED', { own: true, mergedAt: START + HOUR }), pr(2, 'OPEN', { own: true })] });
+  assert.equal(proofOf(mixed), null);
+  assert.deepEqual([stateOf(tab(), mixed, NOW).col, stateOf(tab(), mixed, NOW).line], ['you', 'PR #2 aberto: revisar e mergear']);
 });
-const of = (s) => {
-  const st = stateOf(s, NOW);
-  return st.reason ? [st.state, st.reason.code, st.reason.red] : [st.state];
-};
 
-test('Rodando: a turn the hooks hold open, a working tab, or background agents and commands', () => {
-  assert.deepEqual(of(tab({ status: 'tool' })), ['running']);
-  assert.deepEqual(of(tab({ status: 'thinking' })), ['running']);
-  assert.deepEqual(of(tab({ backgroundAgents: 2 })), ['running']);
-  assert.deepEqual(of(tab({ backgroundCommands: true })), ['running']);
-  assert.deepEqual(of(tab({ status: 'idle' }, { busy: true, lastEventAt: NOW - 10 * 1000 })), ['running'], 'Esc grace: the turn is still open');
+test('a reply that asks William something is never done, even with a proof', () => {
+  const merged = { prs: [pr(1, 'MERGED', { own: true, mergedAt: START + HOUR })] };
+  const asks = stateOf(tab(), rec({ ...merged, reply: 'Mergeado.\n\nQuer que eu reinicie o plugin agora?' }), NOW);
+  assert.deepEqual([asks.col, asks.code, asks.red, asks.line], ['you', 'question', true, 'Quer que eu reinicie o plugin agora?']);
+  const blocked = stateOf(tab(), rec({ ...merged, reply: 'Fiz o merge. Preciso que você libere o acesso ao cluster.' }), NOW);
+  assert.equal(blocked.code, 'question');
+  assert.equal(stateOf(tab(), rec({ ...merged, reply: 'Mergeado e publicado.' }), NOW).col, 'done');
+});
+
+test('a proof the session was reopened past is set aside; a recorded done is done until new work', () => {
+  const merged = { prs: [pr(1, 'MERGED', { own: true, mergedAt: START + HOUR })] };
+  assert.equal(proofOf(rec({ ...merged, ignore: ['pr:https://github.com/o/r/pull/1'] })), null);
+  const done = stateOf(tab(), rec({ done: { at: NOW - HOUR, by: 'you', text: 'marcado por você' } }), NOW);
+  assert.deepEqual([done.col, done.code, done.line], ['done', 'you', 'marcado por você']);
+  assert.equal(stateOf(tab({ status: 'tool' }), rec({ done: { at: NOW - HOUR, by: 'you', text: 'x' } }), NOW).col, 'running', 'working again');
+});
+
+test('a prompt in the tab, an error, a cut turn and an idle tab all need you; only the first three in red', () => {
   assert.deepEqual(
-    of(tab({ status: 'idle' }, { busy: true, lastEventAt: NOW - 2 * MIN })),
-    ['yours', 'turn', false],
-    'idle past the grace: the turn ended without a hook',
+    [stateOf(tab({ status: 'waitingPermission', needsYou: true }), rec(), NOW)].map((x) => [x.col, x.line, x.red]),
+    [['you', 'permissão na aba', true]],
   );
-  assert.deepEqual(of(tab({ status: 'ready' }, { busy: true, lastEventAt: NOW - 5 * MIN })), ['running'], 'an auto-compact shows ready mid-turn');
-  assert.deepEqual(of(tab({ status: 'ready' }, { busy: true, lastEventAt: NOW - 11 * MIN })), ['yours', 'turn', false]);
-  assert.equal(stateOf(tab({ status: 'tool' }, { promptAt: NOW - 3 * MIN }), NOW).since, NOW - 3 * MIN);
-});
-
-test('Sua vez reasons by priority: prompt, continue, error, open PR, question, concluded, turn ended', () => {
-  const interrupted = { interrupted: { cause: 'reboot', at: NOW - MIN, text: 'interrompida pelo reboot de 05/12 12:39 — continuar?' } };
-  const error = { error: { text: 'rate limit', at: NOW - MIN } };
-  const open = { prs: [PR(1, 'MERGED'), PR(149, 'OPEN', 'running')] };
-  const ask = { reply: { text: 'Fiz o A.\n\nSigo com o B?\n- sim\n- não', at: NOW - MIN } };
-  const all = tab({ status: 'waitingPermission', ...interrupted, ...ask }, { ...error, ...open });
-  assert.deepEqual(of(all), ['yours', 'prompt', true]);
-  assert.deepEqual(of({ ...all, status: 'idle' }), ['yours', 'continue', true]);
-  const noCut = { ...all, status: 'idle', interrupted: undefined };
-  assert.deepEqual(of(noCut), ['yours', 'error', true]);
-  assert.equal(stateOf(noCut, NOW).reason.text, 'erro: rate limit');
-  const noError = { ...noCut, facts: { ...noCut.facts, error: undefined } };
-  const pr = stateOf(noError, NOW);
-  assert.deepEqual([pr.reason.code, pr.reason.text, pr.reason.pr.ci, pr.reason.red], ['pr', 'revisar/mergear PR #149', 'running', true]);
-  const merged = { ...noError, facts: { ...noError.facts, prs: [PR(1, 'MERGED')] } };
-  assert.deepEqual(of(merged), ['yours', 'question', true], 'a reply that asks something of you is never done');
-  const answered = { ...merged, reply: { text: 'Mergeado.', at: NOW - MIN } };
-  assert.deepEqual([...of(answered), stateOf(answered, NOW).reason.text], ['yours', 'done', false, 'concluiu: PRs mergeados']);
-  const question = { ...merged, facts: { ...merged.facts, prs: [] } };
-  assert.deepEqual(of(question), ['yours', 'question', true]);
-  assert.deepEqual(of({ ...question, reply: { text: 'Pronto, testes verdes.', at: NOW - MIN } }), ['yours', 'turn', false]);
-  assert.equal(stateOf(tab({ status: 'ready' }, { lastEventAt: 0 }), NOW).reason.text, 'esperando o primeiro pedido');
-  assert.deepEqual(REASONS, ['prompt', 'continue', 'error', 'silent', 'pr', 'done', 'question', 'turn']);
-});
-
-test('the reply kept by the hooks counts when the transcript gives none; a PR closed without merge is not concluded', () => {
-  assert.deepEqual(of(tab({}, { lastReply: 'Qual dos dois?', replyAt: NOW - MIN })), ['yours', 'question', true]);
-  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }), false);
-  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED')] }), true);
-  assert.equal(concluded({ start: START, prs: [], task: DONE }), true);
-  assert.equal(concluded({ start: START, prs: [PR(1, 'OPEN')], task: DONE }), true);
-  assert.equal(concluded({ start: START, prs: [] }), false);
-  assert.equal(concluded(null), false);
-  assert.equal(asksQuestion('ok?'), true);
-  assert.equal(asksQuestion('Veja https://x.io/?a=1 pronto.'), false);
-});
-
-test('an ended tab leaves the board; a hibernated one does not, and a manager card never decides', () => {
-  assert.deepEqual(of(tab({ status: 'ended' })), ['ended']);
-  assert.deepEqual(of(tab({ exited: true })), ['ended']);
-  assert.deepEqual(of(tab({ status: 'ended', hibernated: true, exited: true })), ['yours', 'turn', false]);
-  assert.deepEqual(of(tab({ status: 'tool', card: { state: 'done' } })), ['running']);
-});
-
-test('stale: Sua vez past the limit, never a live prompt; red counts only red reasons that are not stale', () => {
-  const old = tab({ reply: { text: 'feito', at: NOW - 30 * 60 * MIN } }, { prs: [PR(3, 'OPEN')] });
-  const day = 24 * 60 * MIN;
-  assert.equal(staleOf(stateOf(old, NOW), day, NOW), true);
-  assert.equal(staleOf(stateOf(old, NOW), 0, NOW), false, 'no limit');
-  assert.equal(redOf(stateOf(old, NOW), day, NOW), false);
-  assert.equal(redOf(stateOf(old, NOW), 0, NOW), true);
-  const prompt = tab({ status: 'waitingAnswer' }, { lastEventAt: NOW - 40 * 60 * MIN });
-  assert.equal(staleOf(stateOf(prompt, NOW), day, NOW), false);
-  assert.equal(redOf(stateOf(tab({ reply: { text: 'pronto', at: NOW } }), NOW), 0, NOW), false, 'a calm reason is never red');
-});
-
-test('a tab that hibernated while the hooks held its turn open is a red "continuar?", without "não continuar"', () => {
-  const cut = tab({ status: 'ended', hibernated: true }, { busy: true, lastEventAt: NOW - 30 * MIN });
-  const st = stateOf(cut, NOW);
-  assert.deepEqual([st.state, st.reason.code, st.reason.red, st.reason.hibernated], ['yours', 'continue', true, true]);
-  assert.match(st.reason.text, /hibernou no meio do turno/);
-  assert.deepEqual(of(tab({ status: 'ended', hibernated: true }, { busy: false })), ['yours', 'turn', false]);
-});
-
-test('only a PR of its own drives the reason and the conclusion: created by it, cited in a prompt to it, or headed on its branch', () => {
-  const other = PR(7, 'OPEN', 'ok', false);
-  const reply = { reply: { text: 'Vi o PR do colega.', at: NOW - MIN } };
-  assert.deepEqual(of(tab(reply, { prs: [other] })), ['yours', 'turn', false], 'a PR it only cited is listed, not its reason');
-  assert.deepEqual(of(tab({ ...reply, branch: 'feature/x' }, { prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'pr', true], 'its branch');
-  assert.deepEqual(of(tab(reply, { branch: 'feature/x', prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'pr', true], 'the branch the draft kept');
-  assert.deepEqual(of(tab({ ...reply, branch: 'feature/y' }, { prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'turn', false], 'another branch');
-  assert.deepEqual(of(tab(reply, { prs: [{ ...other, own: true }] })), ['yours', 'pr', true], 'created or cited in a prompt');
-  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED', 'ok', false)] }), false, 'a merged PR of someone else concludes nothing');
-  assert.equal(concluded({ start: START, prs: [PR(1, 'MERGED', 'ok', false), PR(2, 'MERGED')] }), true);
   assert.deepEqual(
-    ownedPrs({ branch: 'b', prs: [other, { ...other, url: 'u2', head: 'b' }, { ...other, url: 'u3', own: true }] }).map((p) => p.url),
-    ['u2', 'u3'],
+    [stateOf(tab(), rec({ error: { text: 'rate limit', at: NOW } }), NOW)].map((x) => [x.code, x.line, x.red]),
+    [['error', 'erro: rate limit', true]],
   );
+  assert.equal(stateOf(tab({ hibernated: true, status: 'ended' }), rec({ busy: true }), NOW).code, 'continue');
+  assert.equal(stateOf(tab({ interrupted: { text: 'interrompida pelo reboot — continuar?', at: NOW } }), rec(), NOW).code, 'continue');
+  const idle = stateOf(tab(), rec({ reply: 'Terminei o export.\nO CSV está em /tmp/x.csv.' }), NOW);
+  assert.deepEqual([idle.col, idle.code, idle.red, idle.line], ['you', 'turn', false, 'terminou: Terminei o export. O CSV está em /tmp/x.csv.']);
+  assert.equal(stateOf(tab(), rec({ stopAt: 0, reply: '' }), NOW).line, 'esperando o primeiro pedido');
 });
 
-test('background work with no hook for over an hour and the turn over is Sua vez, red, with its age', () => {
-  const H = 60 * MIN;
-  const quiet = tab({ backgroundCommands: true }, { lastEventAt: NOW - 13 * H });
-  assert.deepEqual(of(quiet), ['yours', 'silent', false], 'a command alone may be a server: Sua vez, not red');
-  assert.deepEqual(of(tab({ backgroundAgents: 1 }, { lastEventAt: NOW - 2 * H })), ['yours', 'silent', true]);
-  assert.equal(stateOf(quiet, NOW).reason.text, 'comando em segundo plano sem sinal há 13 h');
-  assert.equal(stateOf(tab({ backgroundAgents: 1 }, { lastEventAt: NOW - 2 * H }), NOW).reason.text, '1 agente em segundo plano sem sinal há 2 h');
-  assert.deepEqual(of(tab({ backgroundCommands: true }, { lastEventAt: NOW - 50 * MIN })), ['running'], 'under an hour it still runs');
-  assert.deepEqual(
-    of(tab({ status: 'tool', backgroundCommands: true }, { busy: true, lastEventAt: NOW - 3 * H })),
-    ['running'],
-    'a turn still open is not stuck background work',
+test('rodando: the tab works, the hooks still hold the turn, or something runs in the background', () => {
+  const work = stateOf(tab({ status: 'tool' }), rec({ busy: true, lastTool: 'npm test', promptAt: NOW - 60000 }), NOW);
+  assert.deepEqual([work.col, work.line, work.since], ['running', 'npm test', NOW - 60000]);
+  assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 10000 }), NOW).col, 'running', 'Esc grace');
+  assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 60000 }), NOW).col, 'you', 'past the grace');
+  const shell = stateOf(tab({ backgroundCommands: true }), rec({ lastEventAt: NOW - 5 * 60000 }), NOW);
+  assert.deepEqual([shell.col, shell.line], ['running', 'esperando shell']);
+  assert.equal(stateOf(tab({ backgroundCommands: true }), rec({ lastEventAt: NOW - 2 * HOUR }), NOW).col, 'you', 'a quiet shell alone may be a server');
+  const stuck = stateOf(tab({ backgroundAgents: 2 }), rec({ lastEventAt: NOW - 2 * HOUR }), NOW);
+  assert.deepEqual([stuck.col, stuck.code, stuck.red], ['you', 'silent', true]);
+});
+
+test('needsYouOf finds the question past the list of options, and ignores a "não preciso"', () => {
+  assert.equal(needsYouOf('Pronto.\n\nQual prefere?\n- A\n- B'), 'Qual prefere?');
+  assert.equal(needsYouOf('Não preciso de nada, terminei.'), '');
+  assert.equal(needsYouOf('O arquivo `a?b` existe.'), '');
+});
+
+test('a PR merged before the conversation began is a reference: it neither counts nor blocks the proof', () => {
+  const prs = [pr(50, 'MERGED', { own: true, mergedAt: START - 30 * 24 * HOUR }), pr(61, 'MERGED', { own: true, mergedAt: START + HOUR })];
+  assert.equal(proofOf(rec({ prs })).text, 'PR #61 mergeado');
+});
+
+test('a question, an error or an interruption after a done beats the done', () => {
+  const done = { at: NOW - 2 * HOUR, by: 'you', text: 'marcado por você' };
+  assert.equal(stateOf(tab(), rec({ done, stopAt: NOW - HOUR, reply: 'Posso aplicar a migration?' }), NOW).code, 'question');
+  assert.equal(stateOf(tab(), rec({ done, stopAt: NOW - HOUR, error: { text: 'x', at: NOW } }), NOW).code, 'error');
+  assert.equal(stateOf(tab({ interrupted: { text: 'continuar?', at: NOW } }), rec({ done }), NOW).code, 'continue');
+  assert.equal(
+    stateOf(tab(), rec({ done, stopAt: NOW - 3 * HOUR, reply: 'Posso aplicar a migration?' }), NOW).col,
+    'done',
+    'the question came before the done',
   );
-});
-
-test('unwrap drops the pasted_content envelope, with or without an id or a stray backslash', () => {
-  const { unwrap } = require('../lib/state');
-  assert.equal(unwrap('<pasted_content id="8352">\nO William achou\n</pasted_content id="8352">'), 'O William achou');
-  assert.equal(unwrap('<\\pasted_content id="8352"> O William'), 'O William');
-  assert.equal(unwrap('faz isso <pasted_content>x</pasted_content>').replace(/\s+/g, ' '), 'faz isso x');
-});
-
-test('a reply that needs you (a question or a blocker) is red and quotes the sentence', () => {
-  const blocked = tab(
-    {},
-    { lastReply: 'Levantei os logs de ontem.\n\nPara continuar preciso do Loki, e o cofre está trancado desde o reboot.', replyAt: NOW - MIN },
-  );
-  assert.deepEqual(of(blocked), ['yours', 'question', true]);
-  assert.equal(stateOf(blocked, NOW).reason.text, 'precisa de você: “Para continuar preciso do Loki, e o cofre está trancado desde o reboot.”');
-  assert.equal(stateOf(tab({}, { lastReply: 'Fiz o A. Sigo com o B?', replyAt: NOW - MIN }), NOW).reason.text, 'precisa de você: “Sigo com o B?”');
-  for (const calm of [
-    'Pronto, testes verdes e PR mergeado.',
-    'Não preciso de nada mais aqui.',
-    'Corrigi o guard: agora o usuário sem acesso recebe 403.',
-    'O endpoint fica bloqueado para quem não é admin.',
-  ]) {
-    assert.deepEqual(of(tab({}, { lastReply: calm, replyAt: NOW - MIN })), ['yours', 'turn', false], calm);
-  }
-  assert.deepEqual(of(tab({}, { lastReply: 'Estou sem acesso ao Grafana.', replyAt: NOW - MIN })), ['yours', 'question', true]);
-});
-
-test('a stale branch: a task or PR that ended before the conversation started concludes nothing', () => {
-  const reply = { reply: { text: 'Investiguei o ticket 91272: o aluno não recebeu o certificado.', at: NOW - MIN } };
-  const old = { number: 'TASK#92418', state: 'FINISHED', finishedAt: NOW - 18 * 24 * 60 * MIN };
-  assert.deepEqual(of(tab(reply, { task: old })), ['yours', 'turn', false], 'finished weeks ago, before this conversation');
-  assert.equal(concluded({ start: START, prs: [], task: old }), false);
-  assert.equal(concluded({ start: START, prs: [], task: { ...old, finishedAt: undefined } }), false, 'no finish time and never seen open');
-  assert.equal(concluded({ start: START, prs: [], task: { ...old, finishedAt: undefined, wasOpen: true } }), true, 'seen going to FINISHED');
-  assert.equal(concluded({ prs: [], task: DONE }), false, 'no start: only a seen transition counts');
-  const stalePr = { ...PR(9, 'MERGED'), mergedAt: START - 60 * MIN };
-  assert.equal(concluded({ start: START, branch: 'feature/TASK#92418', prs: [{ ...stalePr, own: false, head: 'feature/TASK#92418' }] }), false);
-  assert.equal(concluded({ start: START, prs: [{ ...stalePr, mergedAt: undefined }] }), false);
-  assert.equal(concluded({ start: START, prs: [{ ...stalePr, mergedAt: undefined, wasOpen: true }] }), true, 'seen open, then merged');
-  assert.deepEqual(of(tab(reply, { task: DONE })), ['yours', 'done', false], 'finished after the start');
-  const ask = { reply: { text: 'Investiguei. Reabro o ticket e respondo ao aluno?', at: NOW - MIN } };
-  assert.deepEqual(of(tab(ask, { task: DONE })), ['yours', 'question', true], 'asks something of you: never done');
 });

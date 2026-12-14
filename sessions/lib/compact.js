@@ -2,7 +2,7 @@
 // A manager that sits idle with a big context gets /compact: every message it gets re-reads the whole context.
 
 const { isOpen } = require('./links');
-const { RESTING } = require('./cards');
+const { RESTING } = require('./state');
 
 const COOLDOWN = 15 * 60 * 1000;
 

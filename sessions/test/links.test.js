@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Links, tinted, bare } = require('../lib/links');
-const { sidebar } = require('../lib/tree');
 
 test('tinted troca a cor e o papel da frente em vez de empilhar', () => {
   assert.equal(tinted('a', 'red'), '● [S] a');
@@ -58,9 +57,11 @@ test('a closed tab is forgotten after three days, whatever it was; an empty list
   assert.ok(l.nodes[root]);
 });
 
-test('an older links.json loses the card, the notice queue and the relay fields once; version 2 is kept as is', () => {
+test('an older links.json loses the card, the notice queue, the relay fields, the turn and the held answers once', () => {
   const old = {
+    v: 2,
     seq: 2,
+    history: [{ id: 'h1' }],
     nodes: {
       n1: { tabId: 'g', name: 'g', manager: true, color: 'red', events: [{ kind: 'turn' }], relayedAt: 5, inbox: [{ text: 'x' }] },
       n2: {
@@ -69,21 +70,23 @@ test('an older links.json loses the card, the notice queue and the relay fields 
         name: 'a',
         color: 'red',
         busy: true,
+        busyAt: 4,
         pending: [{ text: 'held' }],
         card: { state: 'done' },
         seenPrs: ['u'],
         interruptedAt: 3,
+        asking: { at: 1, text: 'q' },
       },
     },
   };
   const l = new Links(old);
   assert.equal(l.migrated, true);
   assert.deepEqual(l.nodes.n1, { tabId: 'g', name: 'g', manager: true, color: 'red' });
-  assert.deepEqual(l.nodes.n2, { tabId: 'a', parent: 'n1', name: 'a', color: 'red', busy: true, pending: [{ text: 'held' }] });
+  assert.deepEqual(l.nodes.n2, { tabId: 'a', parent: 'n1', name: 'a', color: 'red', asking: { at: 1, text: 'q' } });
   const saved = JSON.parse(JSON.stringify(l.toJSON()));
-  assert.equal(saved.v, 2);
+  assert.equal(saved.v, 3);
+  assert.equal(saved.history, undefined);
   assert.equal(new Links(saved).migrated, false);
-  assert.equal(new Links({ v: 2, nodes: { n1: { tabId: 'g', card: { state: 'x' } } } }).migrated, false, 'a version 2 file is not touched');
   assert.equal(new Links({ nodes: { n1: { tabId: 'g' } } }).migrated, false, 'nothing to drop');
 });
 
@@ -121,101 +124,6 @@ test('reconcile só pede pra salvar quando algo muda (ou o visto ficou velho), n
   assert.equal(l.reconcile([{ id: 't1', sessionId: 's1', cwd: '/r' }]), false);
   now = 2 * 3600 * 1000;
   assert.equal(l.reconcile([{ id: 't1', sessionId: 's1', cwd: '/r' }]), true);
-});
-
-test('the sidebar row says the state and the reason; Sua vez red first, then the rest of Sua vez, then Rodando', () => {
-  const now = 10 * 60000;
-  const l = new Links({}, () => 0);
-  const root = l.add({ tabId: 't1', name: 'gerente', manager: true });
-  l.add({ tabId: 't4', parent: root, name: 'pronto' });
-  l.add({ tabId: 't3', parent: root, name: 'trabalha' });
-  l.add({ tabId: 't2', parent: root, name: 'pergunta' });
-  const sessions = [
-    { id: 't1', kind: 'claude', title: '● gerente', status: 'working', statusLabel: 'pensando' },
-    { id: 't2', kind: 'claude', title: '● TASK#2 pergunta', status: 'waitingPermission', needsYou: true, facts: { lastEventAt: 4 * 60000, prs: [] } },
-    { id: 't3', kind: 'claude', title: '● trabalha', status: 'tool', activity: { lastTool: 'npm test' } },
-    { id: 't4', kind: 'claude', title: '● pronto', status: 'idle', reply: { text: 'Feito.', at: 9 * 60000 } },
-  ];
-  let { blocks, badge } = sidebar(l, sessions, {}, now);
-  let items = blocks[1].items;
-  assert.deepEqual(
-    items.map((i) => [i.title, i.indent]),
-    [
-      ['gerente', 0],
-      ['TASK#2 pergunta', 1],
-      ['pronto', 1],
-      ['trabalha', 1],
-    ],
-  );
-  assert.equal(items[0].subtitle, '2 sua vez · 1 rodando');
-  assert.deepEqual([items[0].subtitleTone, items[0].meta], ['red', '1']);
-  assert.equal(items[0].avatar.color, '#E5534B');
-  assert.deepEqual([items[1].subtitle, items[1].avatar.color, items[1].meta, items[1].metaTone], ['Sua vez · permissão na aba', 'red', '6 min', 'red']);
-  assert.deepEqual([items[2].subtitle, items[2].avatar.color, items[2].metaTone], ['Sua vez · terminou o turno', 'yellow', undefined]);
-  assert.deepEqual([items[3].subtitle, items[3].avatar.color], ['Rodando · npm test', 'accent']);
-  assert.equal(items[1].action, 'focus:t2');
-  assert.equal(badge, '1');
-  assert.equal(
-    sidebar(l, [{ ...sessions[0], status: 'waitingPermission', needsYou: true }, ...sessions.slice(1)], {}, now).badge,
-    '2',
-    'the manager waiting on you counts too',
-  );
-  sessions[2] = {
-    ...sessions[2],
-    status: 'idle',
-    facts: { prs: [{ url: 'https://github.com/o/r/pull/149', state: 'OPEN', ci: 'running', own: true }], lastEventAt: 9 * 60000 },
-  };
-  items = sidebar(l, sessions, {}, now).blocks[1].items;
-  const pr = items.find((i) => i.title === 'trabalha');
-  assert.deepEqual([pr.subtitle, pr.meta, pr.avatar.color], ['Sua vez · PR #149', '1 min', 'red']);
-  assert.deepEqual(
-    items.map((i) => i.title),
-    ['gerente', 'trabalha', 'TASK#2 pergunta', 'pronto'],
-    'both red: tree order, then the calm one',
-  );
-  assert.equal(items[0].subtitle, '3 sua vez');
-  assert.equal(
-    items.some((i) => /\?/.test(i.subtitle || '')),
-    false,
-  );
-});
-
-test('a árvore recua cada nível e um sub-gerente vem antes das sessões', () => {
-  const l = new Links({}, () => 0);
-  const r = l.add({ tabId: 'a', name: 'g', manager: true });
-  const c1 = l.add({ tabId: 'b', parent: r, name: 'c1' });
-  l.add({ tabId: 'c', parent: c1, name: 'n1' });
-  l.add({ tabId: 'd', parent: r, name: 'c2' });
-  const live = ['a', 'b', 'c', 'd'].map((id) => ({ id, title: id, status: 'tool' }));
-  const items = sidebar(l, live).blocks[1].items;
-  assert.deepEqual(
-    items.map((i) => [i.title, i.indent]),
-    [
-      ['a', 0],
-      ['b', 1],
-      ['c', 2],
-      ['d', 1],
-    ],
-  );
-  assert.equal(items[1].strong, true);
-});
-
-test('as sessões soltas aparecem embaixo com tornar gerente e ligar a um gerente', () => {
-  const l = new Links({}, () => 0);
-  const r = l.add({ tabId: 'a', name: 'g', manager: true });
-  const { blocks } = sidebar(l, [
-    { id: 'a', kind: 'claude', title: 'g' },
-    { id: 'x', kind: 'claude', title: 'solta' },
-    { id: 'sh', kind: 'shell', title: 'sh' },
-  ]);
-  assert.equal(blocks[2].type, 'section');
-  const [solta] = blocks[3].items;
-  assert.equal(solta.title, 'solta');
-  assert.equal(solta.menu[0].action, 'manager:x');
-  assert.deepEqual(
-    solta.menu[1].children.map((c) => c.action),
-    [`link:${r}:x`],
-  );
 });
 
 test('link move a subárvore pra cor do novo pai e recusa ciclo; promote dá cor nova; remove sobe os filhos', () => {
@@ -269,22 +177,6 @@ test('um título que é só a pasta (a aba retomada na mão) volta ao nome do n�
   );
   assert.deepEqual(l.retitles([{ id: 't1', title: 'repo', cwd: '/srv/repo' }]), [{ tabId: 't1', title: mark('tarefas') }]);
   assert.deepEqual(l.retitles([{ id: 't1', title: 'outro nome', cwd: '/srv/repo' }]), [{ tabId: 't1', title: mark('outro nome') }]);
-});
-
-test('gerente com a aba fechada diz "fechada" e o clique retoma a conversa; sessão fechada também retoma', () => {
-  const l = new Links({}, () => 0);
-  const r = l.add({ tabId: 'velha', name: 'tarefas', manager: true });
-  const kid = l.add({ tabId: 'k', parent: r, name: 'filha' });
-  const gone = l.add({ tabId: 'sumiu', parent: r, name: 'fechou' });
-  const items = sidebar(l, [{ id: 'k', kind: 'claude', title: 'filha', status: 'tool' }], { unfoldedStale: { [r]: true } }).blocks[1].items;
-  const [boss, live, closed] = items;
-  assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 rodando · 1 parada', `resume:${r}`, `resume:${r}`]);
-  assert.deepEqual(
-    [closed.title, closed.subtitle, closed.action, closed.menu.map((m) => m.action)],
-    ['fechou', 'fechada · clique para retomar', `resume:${gone}`, [`resume:${gone}`, `forget:${gone}`]],
-  );
-  assert.equal(live.action, 'focus:k');
-  assert.ok(kid);
 });
 
 test('tints: a aba de um nó ganha a cor da Maestria mais próxima; Maestria sem tint e aba solta ficam de fora', () => {

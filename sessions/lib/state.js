@@ -1,8 +1,6 @@
 'use strict';
-// Rodando or Sua vez, and why, from facts only: the tab list (status, prompt, background work, restored) and the
-// conversation's draft (hooks, cited PRs and task with their gh and Wiboor state). The manager's card never decides it.
-
-const { continueOf } = require('./revive');
+// The one state of a session, from facts only (ADR-0014): precisa de você, rodando or feito. Feito needs proof: a PR
+// of its own merged, or a Wiboor task it started finished, after the conversation began; or William's click.
 
 const RESTING = new Set(['ready', 'idle']);
 const STOPPED = new Set([...RESTING, 'ended', 'unknown']);
@@ -11,7 +9,7 @@ const PROMPT = new Set(['waitingPermission', 'waitingAnswer']);
 const BUSY_GRACE = 30 * 1000;
 /** "ready" mid-turn is an auto-compact and lasts seconds; a turn "ready" this long ended without a hook. */
 const STALE_READY = 10 * 60 * 1000;
-/** Background work the session has not heard from (no hook) this long, with its turn over, is stuck: Sua vez. */
+/** Background work with no hook this long, the turn over, is stuck: it needs you. */
 const SILENT_BEHIND = 60 * 60 * 1000;
 
 const plain = (text) =>
@@ -25,74 +23,57 @@ const unwrap = (text) =>
     .replace(/<\\?\/?pasted_content\b[^>]*>/g, ' ')
     .trim();
 
+const oneLine = (text) => plain(text).replace(/\s+/g, ' ').trim();
+const cut = (text, n) => {
+  const t = Array.from(oneLine(text));
+  return t.length > n ? `${t.slice(0, n - 1).join('')}…` : t.join('');
+};
+
 const QUESTION = /(?<=\S)\?(?=[\s"'”»)\]*_:…]|$)/;
 const ITEM = /^\s*(?:[-*•]|\d+[.)]|[a-zA-Z][.)])\s/;
-
-/** The last sentence of a reply, skipping the list of options that usually follows the question. */
-function lastAsk(text) {
-  const rows = plain(text)
+const rowsOf = (text) =>
+  plain(text)
     .split('\n')
     .map((r) => r.trim())
     .filter(Boolean);
+
+/** The last sentence of a reply, skipping the list of options that usually follows the question. */
+function lastAsk(text) {
+  const rows = rowsOf(text);
   let i = rows.length - 1;
   while (i > 0 && ITEM.test(rows[i])) i--;
-  const row = rows[i] || '';
-  const sentences = row.split(/(?<=[.!?])\s+/);
+  const sentences = (rows[i] || '').split(/(?<=[.!?])\s+/);
   return sentences[sentences.length - 1] || '';
 }
 
-const asksQuestion = (text) => Boolean(text) && QUESTION.test(lastAsk(text));
 /** A blocker the reply names: it needs access, a key or something only you can give before it goes on. */
 const BLOCKED =
   /(?<!\bn[ãa]o )\b(?:preciso (?:d[aoe]s? |que voc[êe])|falta(?:m)? (?:acesso|permiss[ãa]o|a senha|o token|a chave)|(?:estou|estamos|fiquei|ficamos) (?:sem acesso|bloquead[oa]s?)|(?:est[áa]|est[ãa]o|continua|ficou) trancad[oa]s?|aguardo (?:voc[êe]|seu|sua)|depende de voc[êe])/i;
-/** The sentence of the reply that needs you (a question or a blocker), or ''. */
+
+/** The sentence of the reply that asks you something (a question or a blocker), or ''. */
 function needsYouOf(text) {
   if (!text) return '';
   const ask = lastAsk(text);
   if (QUESTION.test(ask)) return ask;
-  const rows = plain(text)
-    .split('\n')
-    .map((r) => r.trim())
-    .filter(Boolean)
-    .slice(-3);
-  for (const row of rows.reverse()) {
+  for (const row of rowsOf(text).slice(-3).reverse()) {
     const hit = row.split(/(?<=[.!?])\s+/).find((x) => BLOCKED.test(x));
     if (hit) return hit;
   }
   return '';
 }
 
-/** Background agents still running with the session's own turn already stopped. */
+/** Background agents still running with the session's own turn stopped. */
 const agentsOf = (s) => (s && !s.hibernated && !PROMPT.has(s.status) && Number(s.backgroundAgents)) || 0;
-/** A Bash tool command still alive (run_in_background), whose end wakes the session again. */
+/** A Bash tool command still alive (run_in_background). */
 const commandsOf = (s) => Boolean(s && !s.hibernated && !PROMPT.has(s.status) && s.backgroundCommands);
 const behindOf = (s) => agentsOf(s) > 0 || commandsOf(s);
-const behindParts = (s) => {
+/** "2 agentes", "shell", "1 agente + shell". */
+function behindText(s) {
   const n = agentsOf(s);
-  return [n && `${n} ${n === 1 ? 'agente' : 'agentes'}`, commandsOf(s) && 'comando'].filter(Boolean).join(' e ');
-};
-const behind = (s) => `rodando em segundo plano (${behindParts(s)})`;
-/** Hours (or minutes) in words, e.g. "13 h", "45 min". */
-const ageText = (ms) => (ms >= 3600 * 1000 ? `${Math.floor(ms / 3600 / 1000)} h` : `${Math.max(1, Math.floor(ms / 60 / 1000))} min`);
-/** Background work quiet past SILENT_BEHIND with the turn over: its quiet time, else 0. */
-function silentBehind(s, now = Date.now()) {
-  const f = s && s.facts;
-  if (!behindOf(s) || !f || f.busy || !f.lastEventAt) return 0;
-  const quiet = now - f.lastEventAt;
-  return quiet > SILENT_BEHIND ? quiet : 0;
+  return [n && `${n} ${n === 1 ? 'agente' : 'agentes'}`, commandsOf(s) && 'shell'].filter(Boolean).join(' + ');
 }
-const running = (s) => Boolean(s) && !s.hibernated && !STOPPED.has(s.status);
 /** Closing loses no work: hibernated, stopped or ended, and nothing in the background. */
 const closable = (s) => Boolean(s) && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !behindOf(s);
-
-/** The hooks still hold the turn open while the tab looks stopped, for as long as that can be true. */
-function hooksOpen(s, f, now) {
-  if (!f || !f.busy || s.hibernated) return false;
-  const quiet = now - (f.lastEventAt || 0);
-  if (s.status === 'idle') return quiet < BUSY_GRACE;
-  if (s.status === 'ready') return quiet < STALE_READY;
-  return false;
-}
 
 const PULL = /\/pull\/(\d+)/;
 const prNumber = (url) => {
@@ -100,85 +81,87 @@ const prNumber = (url) => {
   return m ? `#${m[1]}` : '';
 };
 
-/** The tab hibernated while the hooks still held its turn open: the work was cut off. */
-const cutOf = (s) => Boolean(s && s.hibernated && s.facts && s.facts.busy);
-
-/**
- * The PRs that are the conversation's own: it created them (`gh pr create`), a prompt to it cited them, or their head
- * branch is its branch. Any other PR it cites stays in the facts and drives neither the reason nor the outcome.
- */
-const ownedPrs = (f, branch = '') => {
-  const mine = branch || (f && f.branch) || '';
-  return ((f && f.prs) || []).filter((p) => p.own || (Boolean(p.head) && p.head === mine));
-};
-
-/** [at] (ms) is at or after the conversation's start; a stale branch's old task or PR is not. */
+/** [at] (ms) is at or after [start]: a stale branch's old task or PR is not. */
 const after = (at, start) => Boolean(start) && Number.isFinite(at) && at >= start;
 
-/** Its task finished in this conversation: Wiboor's finish time after its start, or it was seen not finished before. */
-const finishedHere = (f) => Boolean(f && f.task && f.task.state === 'FINISHED' && (after(f.task.finishedAt, f.start) || f.task.wasOpen));
+/** A PR merged before the conversation began and never seen open: a reference, not its work. */
+const older = (p, r) => p.state === 'MERGED' && !p.wasOpen && Number.isFinite(p.mergedAt) && !after(p.mergedAt, r.start);
 
-/** A PR of its own merged in this conversation: merge time after its start, or it was seen open before. */
-const mergedHere = (p, start) => p.state === 'MERGED' && (after(p.mergedAt, start) || Boolean(p.wasOpen));
+/** The PRs that are the session's own: it created them, a prompt to it cited them, or their head is its branch. */
+const ownedPrs = (r, branch = '') => {
+  const mine = branch || (r && r.branch) || '';
+  return ((r && r.prs) || []).filter((p) => (p.own || (Boolean(p.head) && p.head === mine)) && !older(p, r));
+};
 
 /**
- * Concluded by fact: its Wiboor task finished, or every PR of its own is merged and none is open, after the conversation
- * started. A branch left checked out on an old task finished weeks ago proves nothing.
+ * The proof that the session [r] (a store record) is done, or null: its task finished after it began (or it saw the
+ * task open first), or every PR of its own merged after it began (or it saw the PR open first). A proof the session
+ * was reopened past is ignored.
  */
-function concluded(f, branch = '') {
-  if (!f) return false;
-  if (finishedHere(f)) return true;
-  const prs = ownedPrs(f, branch);
-  return prs.length > 0 && prs.every((p) => mergedHere(p, f.start));
+function proofOf(r, branch = '') {
+  const ignored = new Set((r && r.ignore) || []);
+  return proofsOf(r, branch).find((p) => !ignored.has(p.key)) || null;
 }
 
-/** The reasons of Sua vez, by priority; the red ones count in the badge and in the manager chips. */
-const REASONS = ['prompt', 'continue', 'error', 'silent', 'pr', 'done', 'question', 'turn'];
-const RED = new Set(['prompt', 'continue', 'error', 'pr', 'question']);
+/** Every proof [r] holds now, set aside or not: a reopen sets them all aside. */
+function proofsOf(r, branch = '') {
+  if (!r) return [];
+  const out = [];
+  const t = r.task;
+  if (t && t.state === 'FINISHED' && (after(t.finishedAt, r.start) || t.wasOpen)) out.push({ key: `task:${t.number}`, text: `${t.number} finalizada` });
+  const prs = ownedPrs(r, branch);
+  if (prs.length && prs.every((p) => p.state === 'MERGED' && (after(p.mergedAt, r.start) || p.wasOpen)))
+    out.push({ key: `pr:${prs.map((p) => p.url).join(' ')}`, text: prs.length === 1 ? `PR ${prNumber(prs[0].url)} mergeado` : `${prs.length} PRs mergeados` });
+  return out;
+}
+
+/** The hooks still hold the turn open while the tab looks stopped, for as long as that can be true. */
+function hooksOpen(s, r, now) {
+  if (!r || !r.busy || s.hibernated) return false;
+  const quiet = now - (r.lastEventAt || 0);
+  if (s.status === 'idle') return quiet < BUSY_GRACE;
+  if (s.status === 'ready') return quiet < STALE_READY;
+  return false;
+}
+
+const running = (s) => Boolean(s) && !s.hibernated && !STOPPED.has(s.status);
+/** The tab hibernated while the hooks still held its turn open: the work was cut off. */
+const cutOf = (s, r) => Boolean(s && s.hibernated && r && r.busy);
 
 const WAITS = { waitingAnswer: 'pergunta na aba', waitingPermission: 'permissão na aba' };
-const replyOf = (s) => (s.reply && s.reply.text ? s.reply : s.facts && s.facts.lastReply ? { text: s.facts.lastReply, at: s.facts.replyAt || 0 } : null);
 
-const yours = (code, text, since, extra = {}) => ({ state: 'yours', reason: { code, text, red: RED.has(code), ...extra }, since: since || 0 });
+const you = (code, line, since, red = false) => ({ col: 'you', code, line, since: since || 0, red });
 
 /**
- * The board state of the tab [s] (a sessions.list entry with `facts`, the conversation's draft): 'running', 'yours' with a
- * reason, or 'ended' (the conversation is over: it leaves the board for the reports).
+ * Where the open tab [s] (a sessions.list entry, with `interrupted` from lib/revive) of the record [r] goes: col 'you',
+ * 'running' or 'done', with the one-line state, its code and since when. Code 'proof' is a done the caller records.
  */
-function stateOf(s, now = Date.now()) {
-  if (!s || (s.status === 'ended' && !s.hibernated) || (s.exited && !s.hibernated)) return { state: 'ended', reason: null, since: 0 };
-  const f = s.facts || null;
-  const last = (f && f.lastEventAt) || 0;
+function stateOf(s, r, now = Date.now()) {
+  const last = (r && r.lastEventAt) || 0;
   if (s.needsYou || PROMPT.has(s.status))
-    return yours('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now);
-  // A silent agent is stuck (red); a silent command alone may be a server or a watcher (Sua vez, not red).
-  const silent = !PROMPT.has(s.status) && silentBehind(s, now);
-  if (silent) return yours('silent', `${behindParts(s)} em segundo plano sem sinal há ${ageText(silent)}`, last, { red: agentsOf(s) > 0 });
-  if (running(s) || behindOf(s) || hooksOpen(s, f, now)) return { state: 'running', reason: null, since: (f && f.promptAt) || last || 0 };
-  if (continueOf(s)) return yours('continue', s.interrupted.text, s.interrupted.at);
-  if (cutOf(s)) return yours('continue', 'hibernou no meio do turno — continuar?', last, { hibernated: true });
-  const reply = replyOf(s);
-  const since = (reply && reply.at) || (f && f.stopAt) || last;
-  if (f && f.error) return yours('error', f.error.text ? `erro: ${f.error.text}` : 'o turno terminou com erro', f.error.at || since);
-  const open = ownedPrs(f, s.branch).filter((p) => p.state === 'OPEN');
-  if (open.length) {
-    const pr = open[open.length - 1];
-    return yours('pr', `revisar/mergear PR ${prNumber(pr.url)}`.trim(), since, { pr: { url: pr.url, ci: pr.ci || 'none' } });
+    return you('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now, true);
+  const quiet = behindOf(s) && r && !r.busy && last ? now - last : 0;
+  if (agentsOf(s) && quiet > SILENT_BEHIND) return you('silent', `${behindText(s)} sem sinal há ${Math.floor(quiet / 3600000)} h`, last, true);
+  if (running(s) || agentsOf(s) || (commandsOf(s) && quiet <= SILENT_BEHIND) || hooksOpen(s, r, now)) {
+    const doing = r && r.busy && r.lastTool ? r.lastTool : !running(s) && behindOf(s) ? `esperando ${behindText(s)}` : 'pensando';
+    return { col: 'running', code: 'running', line: doing, since: (r && r.promptAt) || last, red: false };
   }
-  const need = reply ? needsYouOf(reply.text) : '';
-  if (!need && concluded(f, s.branch)) return yours('done', finishedHere(f) ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
-  if (need) return yours('question', `precisa de você: “${need.replace(/\s+/g, ' ').trim()}”`, since);
-  const used = Boolean(reply || (f && f.promptAt) || (s.activity && s.activity.lastPrompt));
-  return yours('turn', used ? 'terminou o turno' : 'esperando o primeiro pedido', since);
+  const since = (r && (r.stopAt || r.replyAt)) || last;
+  const later = r && r.done && (r.stopAt || 0) > r.done.at;
+  const reopened = s.interrupted || cutOf(s, r) || (later && (r.error || needsYouOf(r.reply)));
+  if (r && r.done && !reopened) return { col: 'done', code: r.done.by === 'you' ? 'you' : 'fact', line: r.done.text, since: r.done.at, red: false };
+  if (s.interrupted) return you('continue', s.interrupted.text, s.interrupted.at, true);
+  if (cutOf(s, r)) return you('continue', 'hibernou no meio do turno — continuar?', last, true);
+  if (r && r.error) return you('error', r.error.text ? `erro: ${r.error.text}` : 'o turno terminou com erro', r.error.at || since, true);
+  const ask = needsYouOf(r && r.reply);
+  if (ask) return you('question', ask, since, true);
+  const proof = proofOf(r, s.branch);
+  if (proof) return { col: 'done', code: 'proof', line: proof.text, since: now, red: false, proof };
+  const open = ownedPrs(r, s.branch).filter((p) => p.state === 'OPEN');
+  if (open.length) return you('pr', `PR ${prNumber(open[open.length - 1].url)} aberto: revisar e mergear`, since, true);
+  if (r && r.reply) return you('turn', `terminou: ${cut(r.reply, 160)}`, since);
+  return you('idle', r && (r.asked || r.brief) ? 'terminou o turno' : 'esperando o primeiro pedido', since);
 }
-
-/** Waiting on you for longer than [ms] (0 = never): goes to the folded "paradas" group. A live prompt never is. */
-function staleOf(st, ms, now = Date.now()) {
-  return Boolean(ms) && st.state === 'yours' && st.reason.code !== 'prompt' && Boolean(st.since) && now - st.since > ms;
-}
-
-/** Counts in red: a red reason that is not stale. */
-const redOf = (st, ms, now = Date.now()) => st.state === 'yours' && st.reason.red && !staleOf(st, ms, now);
 
 module.exports = {
   RESTING,
@@ -187,25 +170,21 @@ module.exports = {
   BUSY_GRACE,
   STALE_READY,
   SILENT_BEHIND,
-  REASONS,
   plain,
   unwrap,
+  oneLine,
+  cut,
   lastAsk,
-  asksQuestion,
   needsYouOf,
   agentsOf,
   commandsOf,
   behindOf,
-  behind,
-  silentBehind,
-  running,
+  behindText,
   closable,
-  concluded,
-  finishedHere,
-  ownedPrs,
-  cutOf,
+  running,
   prNumber,
+  ownedPrs,
+  proofOf,
+  proofsOf,
   stateOf,
-  staleOf,
-  redOf,
 };

@@ -1,6 +1,6 @@
 # ADR-0010: o lembrete de registrar pedido é um hook command no settings do Claude Code
 
-status: accepted (10/12/2026)
+status: superseded by ADR-0014 (accepted 10/12/2026)
 
 Os hooks que o MaestrIA-rs injeta (`--settings`) são do tipo `http` e a resposta é do MaestrIA, não do plugin: o plugin só
 os observa e não consegue pôr texto no contexto. O Claude Code soma os hooks de todas as fontes de settings, e a saída de

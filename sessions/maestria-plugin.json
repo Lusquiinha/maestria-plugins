@@ -1,12 +1,15 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "3.4.3",
-  "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). O estado sai só de fatos (hooks, lista de abas, git, gh, Wiboor), nunca do modelo: o gerente não escreve cartão e só acorda quando você escreve para ele ou quando uma sessão dele pergunta com sessions_ask_manager. O painel mostra todas as conversas em Rodando e Sua vez, com o motivo (pergunta ou permissão na aba, interrompida, erro, PR da própria sessão para revisar ou mergear, a resposta termina em pergunta, terminou o turno), o que você pediu, o que ela respondeu, branch, commits e PRs. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou os PRs dela mergeados, depois que ela começou) e está parada, sem pedir nada a você, fora da tela fecha a aba sozinha e vira linha dos Relatórios, um dia por vez, com o resultado tirado de fatos e retomar. A lateral mostra cada gerente com as sessões dele, cada linha com o estado e o motivo (\"Sua vez · PR #149\"): Sua vez primeiro, depois Rodando, e as paradas dobradas. \"Fechar abas paradas\" usa um critério só, Sua vez há mais de N dias (1, 3 ou 7), e grava \"encerrada por você\" nos relatórios. O diagnóstico aponta gerente fechado com sessões abertas, conversa sem hooks, conversa viva cujos hooks calaram há mais de 10 min e arquivos soltos.",
+  "version": "4.0.0",
+  "description": "Um gerenciador das sessões do Claude Code na Maestria. Um painel só, com três colunas fixas: precisa de você, rodando e feito hoje. A unidade é a sessão, guardada pelo id da conversa do Claude, que sobrevive a reinícios e reboots. O estado sai de fatos (hooks, abas, gh, Wiboor), nunca de um modelo, e feito só com prova: um PR da sessão mergeado ou a task que ela iniciou finalizada depois que ela começou, ou o seu clique. Cada cartão mostra o que você pediu, o estado numa linha, shell em segundo plano, imagens, PRs e task, e uma caixa para mandar mensagem. Gerentes abrem e conduzem sessões como ferramenta, e as sessões herdam a cor do gerente no nome da aba ([G] no gerente, [S] nas sessões dele).",
   "icon": "icons/sessions.svg",
   "author": "William",
   "maestria": 1,
-  "main": ["node", "main.js"],
+  "main": [
+    "node",
+    "main.js"
+  ],
   "activationEvents": [
     "onTool:sessions_open",
     "onTool:sessions_list",
@@ -14,14 +17,17 @@
     "onTool:sessions_rename",
     "onTool:sessions_close",
     "onTool:sessions_ask_manager",
-    "onTool:sessions_card",
-    "onTool:sessions_pedidos_register",
-    "onTool:sessions_pedidos_attach",
     "onCommand:gerente",
-    "onCommand:pedidos",
+    "onCommand:painel",
     "onSession"
   ],
-  "permissions": ["sessions.create", "terminal.write", "hooks", "sessions.close", "notifications"],
+  "permissions": [
+    "sessions.create",
+    "terminal.write",
+    "hooks",
+    "sessions.close",
+    "notifications"
+  ],
   "contributes": {
     "tools": [
       {
@@ -47,13 +53,16 @@
               "description": "Model for the new session (an alias such as sonnet, opus or haiku, or a model id); the plugin types /model into the tab before the prompt. Omit to keep Claude Code's default. The result says which model was set (null when the tab was not ready in time)."
             }
           },
-          "required": ["cwd", "name"],
+          "required": [
+            "cwd",
+            "name"
+          ],
           "additionalProperties": false
         }
       },
       {
         "name": "sessions_list",
-        "description": "List the live claude sessions under you as compact JSON, each with what the board shows, deduced from facts (hooks, tab list, git, gh, Wiboor), never from a model: state (running or yours), reason when it is your turn ({code, text}: prompt, continue, error, pr, done, question, turn), since, asked (last prompt), replied (last reply), prs (url, state, ci; own: the session created it, a prompt to it cited it or its head is the session's branch, and only those drive the reason), task (number, state), branch, asksManager (a question it asked you that you have not answered with sessions_send) and unconfirmedSends. Hibernated sessions are only counted; all: true lists every open tab with the full summary (mine: true, only the ones you opened).",
+        "description": "List the live claude sessions under you as compact JSON, each with the one state the board shows, from facts only (hooks, tabs, gh, Wiboor): state (needs_you, running or done; done only with proof: an own PR merged or its task finished after it began, or William's click), now (the state in one line), since, asked (what was asked of it), prs (url, state, ci; own: it created the PR, a prompt to it cited it or the PR's head is its branch, and only those prove a done), task (number, state), images (paths it made), branch, background (agents or shell still running), asksManager (a question it asked you that you have not answered with sessions_send) and unconfirmedSends. Hibernated sessions are only counted; all: true lists every open tab with the full summary (mine: true, only the ones you opened).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -91,7 +100,9 @@
               "description": "The message."
             }
           },
-          "required": ["text"],
+          "required": [
+            "text"
+          ],
           "additionalProperties": false
         }
       },
@@ -109,13 +120,16 @@
               "description": "New tab title, short."
             }
           },
-          "required": ["tabId", "name"],
+          "required": [
+            "tabId",
+            "name"
+          ],
           "additionalProperties": false
         }
       },
       {
         "name": "sessions_close",
-        "description": "Close the tab of a session in your tree (tabId, or tabIds for several) that finished with nothing to show. Refused while it is working or waiting on the user, and for your own tab. A session that concluded by fact closes by itself. The tab goes to the panel reports with resume, and the user is notified.",
+        "description": "Close the tab of a session in your tree (tabId, or tabIds for several). Refused while it is working or waiting on the user, and for your own tab. A session done with proof closes by itself when it is off screen.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -137,7 +151,7 @@
       },
       {
         "name": "sessions_ask_manager",
-        "description": "Ask the manager session that opened you (the [G] tab of your color) when only it can decide: a scope doubt, a conflict with another session, a request for another task. Your question is typed into its tab as \"[sessions] <your title> (tabId …) asks: …\", and its answer arrives later typed into this session as a new message (it answers with sessions_send). One open question at a time: a new one is refused until the manager answers, the user writes to you, or an hour passes. Refused when you have no manager, its tab is closed or it is waiting on the user: then end your turn with the question to the user instead, who sees it as Sua vez. Not for status reports: the board reads your state from facts.",
+        "description": "Ask the manager session that opened you (the [G] tab of your color) when only it can decide: a scope doubt, a conflict with another session, a request for another task. Your question is typed into its tab as \"[sessions] <your title> (tabId …) asks: …\", and its answer arrives later typed into this session as a new message (it answers with sessions_send). One open question at a time: a new one is refused until the manager answers, the user writes to you, or an hour passes. Refused when you have no manager, its tab is closed or it is waiting on the user: then end your turn with the question to the user instead, who sees it under \"precisa de você\". Not for status reports: the board reads your state from facts.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -150,84 +164,9 @@
               "description": "What the manager needs to answer: the options, what you found, what each choice breaks. Optional."
             }
           },
-          "required": ["question"],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "sessions_card",
-        "description": "Obsolete: does nothing. The panel reads each session's state from facts.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {}
-        }
-      },
-      {
-        "name": "sessions_pedidos_register",
-        "description": "Register what William asked as pedidos, the unit the panel follows. A manager splits William's message into one pedido per thing asked (each one, later, sessions_pedidos_attach to the session that does it); a session William writes to directly registers his message itself, and is the one doing it. kind work (changes code or infra: gets a Wiboor task at once) or question (a question or a lookup: no task). To correct a pedido already registered, pass updates: its id instead of registering another. Do not register messages from your manager. Returns each pedido's id, state and task.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "items": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "object",
-                "properties": {
-                  "title": {
-                    "type": "string",
-                    "description": "Short title, in William's language (e.g. \"questionário do curso 3966\")."
-                  },
-                  "text": {
-                    "type": "string",
-                    "description": "The part of William's message this pedido comes from, verbatim."
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": ["work", "question"],
-                    "description": "work: changes code or infra; question: a question or a lookup."
-                  },
-                  "updates": {
-                    "type": "string",
-                    "description": "Id of a pedido to correct (title, text or kind) instead of creating one."
-                  },
-                  "space": {
-                    "type": "string",
-                    "description": "Wiboor space for a work pedido's task; omit for the plugin's default."
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": ["items"],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "sessions_pedidos_attach",
-        "description": "Hang a session, a Wiboor task or a PR on a pedido: the session you opened for it (its tabId: a queued pedido starts), the task it works under (TASK#n, when it already had one), the PR that delivers it (url). A pedido is done by fact when its task is finished or every PR on it is merged.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "description": "The pedido id from sessions_pedidos_register."
-            },
-            "session": {
-              "type": "string",
-              "description": "tabId of the session doing it."
-            },
-            "task": {
-              "type": "string",
-              "description": "Wiboor task, as TASK#123 or BUG#123."
-            },
-            "pr": {
-              "type": "string",
-              "description": "Pull request URL."
-            }
-          },
-          "required": ["id"],
+          "required": [
+            "question"
+          ],
           "additionalProperties": false
         }
       }
@@ -247,48 +186,6 @@
         "default": 120,
         "title": "compactar gerente parado acima de (mil tokens)",
         "description": "um gerente parado com o contexto maior que isto recebe /compact (cada mensagem relê o contexto inteiro). 0 desliga."
-      },
-      {
-        "id": "staleAfter",
-        "type": "number",
-        "default": 24,
-        "title": "sessão esperando você vira parada depois de (horas)",
-        "description": "uma sessão que espera você há mais que isto sai da contagem vermelha e vai para o grupo \"paradas\", dobrado, na lateral e no painel. 0 desliga."
-      },
-      {
-        "id": "closeAfter",
-        "type": "select",
-        "default": "3",
-        "options": [
-          {
-            "value": "1",
-            "label": "1 dia"
-          },
-          {
-            "value": "3",
-            "label": "3 dias"
-          },
-          {
-            "value": "7",
-            "label": "7 dias"
-          }
-        ],
-        "title": "fechar abas paradas: Sua vez há mais de",
-        "description": "o critério único de \"fechar abas paradas\" (na lateral, no painel e no menu do gerente): as abas que esperam você há mais que isto. Todas vêm marcadas, menos as de motivo vermelho."
-      },
-      {
-        "id": "pedidosSpace",
-        "type": "string",
-        "default": "Maestria",
-        "title": "espaço do Wiboor das tasks de pedidos",
-        "description": "espaço onde um pedido de trabalho ganha a task dele, quando quem registra não diz outro."
-      },
-      {
-        "id": "pedidosExecutor",
-        "type": "string",
-        "default": "William",
-        "title": "executor das tasks de pedidos",
-        "description": "nome (ou e-mail) do executor da task criada para um pedido de trabalho."
       }
     ],
     "commands": [
@@ -299,8 +196,8 @@
         "sidebar": true
       },
       {
-        "id": "pedidos",
-        "title": "sessions: pedidos",
+        "id": "painel",
+        "title": "sessions: painel",
         "icon": "icons/sessions.svg",
         "sidebar": true
       }
