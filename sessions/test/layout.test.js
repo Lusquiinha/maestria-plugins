@@ -125,3 +125,38 @@ test('the check bites: a title out of its Expanded overflows the column', () => 
   const long = { ...lane.col, cards: [{ ...lane.card, title: 'um título de cartão bem comprido que não cabe' }] };
   assert.ok(minWidth(expand(rigid, 'Lane', { col: long }, DATA)) > COLUMN);
 });
+
+test('the "…" is always the last item of its row: the header, every card and every column', () => {
+  const kidsOf = (n) => (Array.isArray(n.a.children) ? n.a.children : []).filter((c) => c && c.w);
+  const has = (n, w) => {
+    let found = false;
+    walk(n, (x) => (found = found || x.w === w));
+    return found;
+  };
+  const visible = (n) => {
+    let seen = false;
+    walk(n, (x) => (seen = seen || !['SizedBox', 'Padding', 'Spacer'].includes(x.w)));
+    return seen;
+  };
+  const p = board();
+  const boss = { show: true, go: 'go:g', goLabel: 'aba do gerente', menu: [{ action: 'mrename:g', label: 'renomear' }] };
+  const trees = [expand(LIB, 'Top', {}, { ...DATA, ...p, boss }), ...lanes().map((l) => expand(LIB, 'Lane', { col: l.col }, DATA))];
+  let rows = 0;
+  for (const tree of trees)
+    walk(tree, (n) => {
+      if (n.w !== 'Row') return;
+      const kids = kidsOf(n);
+      const at = kids.findIndex((c) => has(c, 'MenuButton'));
+      if (at < 0) return;
+      rows++;
+      assert.deepEqual(
+        kids
+          .slice(at + 1)
+          .filter(visible)
+          .map((c) => c.w),
+        [],
+        'something after the "…"',
+      );
+    });
+  assert.ok(rows >= 2, 'the header and the cards have a "…"');
+});
