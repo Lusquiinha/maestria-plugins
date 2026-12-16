@@ -40,18 +40,14 @@ widget Top = Padding(
         ),
       ),
       switch data.boss.show {
-        true: Row(
-          mainAxisSize: "min",
-          children: [
-            Btn(label: data.boss.goLabel, icon: "terminal", act: data.boss.go),
-            SizedBox(width: 2.0),
-            MenuButton(icon: "more", tooltip: "gerente", menu: data.boss.menu, onMenu: event "act" {}),
-          ],
-        ),
+        true: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Btn(label: data.boss.goLabel, icon: "terminal", act: data.boss.go)),
         default: SizedBox(),
       },
-      SizedBox(width: 6.0),
       Btn(label: "novo gerente", icon: "add", act: "novo"),
+      switch data.boss.show {
+        true: Padding(padding: [2.0, 0.0, 0.0, 0.0], child: MenuButton(icon: "more", tooltip: "gerente", menu: data.boss.menu, onMenu: event "act" {})),
+        default: SizedBox(),
+      },
     ],
   ),
 );
