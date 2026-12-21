@@ -225,7 +225,7 @@
       },
       {
         "name": "control_terminal",
-        "description": "Read from or type into a terminal tab (default: the focused one). read (scrollback?: extra lines above the screen) returns {text, cursor, rows, cols}; send_text (text, submit?) types text, pressing Enter if submit is true, and returns {since}: where the tab's output stood before typing; send_keys (keys) sends a list of key names such as [\"ctrl+c\", \"enter\"]; wait (until, since?, timeoutSec?, context?) blocks until the tab prints a match of the regex until after since (default: now) and returns {status: \"matched\", match, text, next}; with until \"command-finished\" it waits for the shell to report the command ended and returns {status: \"finished\", exitCode, output}. It also stops with status \"exited\" or \"timeout\" (timeoutSec default 300, max 3600) and the tail of the output. Pass send_text's since so output that arrives before the wait is not missed, and pick a regex the typed command line does not contain, since the shell echoes it. mark_commands makes a bash or zsh shell report where each command ends, which command-finished needs: run it once in the shell that runs the commands (after ssh, the remote one).",
+        "description": "Read from or type into a terminal tab (default: the focused one). read (scrollback?: extra lines above the screen) returns {text, cursor, rows, cols}; send_text (text, submit?) types text, pressing Enter if submit is true, and returns {since}: where the tab's output stood before typing; send_keys (keys) sends a list of key names such as [\"ctrl+c\", \"enter\"]; wait (until, since?, timeoutSec?, context?) blocks until the tab prints a match of the regex until after since (default: now) and returns {status: \"matched\", match, text, next}; with until \"command-finished\" it waits for the shell to report the command ended and returns {status: \"finished\", exitCode, output}. It also stops with status \"exited\" or \"timeout\" (timeoutSec default 300, max 3600) and the tail of the output. Pass send_text's since so output that arrives before the wait is not missed, and pick a regex the typed command line does not contain, since the shell echoes it. subscribe (same args as wait) waits in the background instead and answers at once with {id, command}: run command with the Bash tool in the background (run_in_background) and you are notified with the wait's result when it exits, so you stay free meanwhile; the watched tab shows a bell while it waits; unsubscribe (id) cancels it. mark_commands makes a bash or zsh shell report where each command ends, which command-finished needs: run it once in the shell that runs the commands (after ssh, the remote one).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -236,6 +236,8 @@
                 "send_text",
                 "send_keys",
                 "wait",
+                "subscribe",
+                "unsubscribe",
                 "mark_commands"
               ],
               "description": "What to do."
@@ -266,24 +268,28 @@
             },
             "until": {
               "type": "string",
-              "description": "wait: a regex (^ and $ match at line ends), or \"command-finished\"."
+              "description": "wait and subscribe: a regex (^ and $ match at line ends), or \"command-finished\"."
             },
             "since": {
               "type": "integer",
               "minimum": 0,
-              "description": "wait: output offset to search from, as send_text, mark_commands or a previous wait (next) return."
+              "description": "wait and subscribe: output offset to search from, as send_text, mark_commands or a previous wait (next) return."
             },
             "timeoutSec": {
               "type": "number",
               "minimum": 0,
               "maximum": 3600,
-              "description": "wait: seconds before giving up (default 300)."
+              "description": "wait and subscribe: seconds before giving up (default 300)."
             },
             "context": {
               "type": "integer",
               "minimum": 0,
               "maximum": 200,
-              "description": "wait: lines around the match to return (default 5)."
+              "description": "wait and subscribe: lines around the match to return (default 5)."
+            },
+            "id": {
+              "type": "string",
+              "description": "unsubscribe: the id subscribe returned."
             }
           },
           "additionalProperties": false,

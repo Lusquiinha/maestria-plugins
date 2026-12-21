@@ -74,6 +74,23 @@ fn done<T>(method: &str, result: Result<T, HostError>) -> Outcome {
     host(method, result).map(|_| json!({"ok": true}))
 }
 
+fn waits(h: &Host) -> Result<(), String> {
+    if h.capability("terminalWait") == 0 {
+        return Err(TOO_OLD_TO_WAIT.into());
+    }
+    Ok(())
+}
+
+fn wait_args(a: &Args, tab: Option<&str>) -> Result<TerminalWait, String> {
+    Ok(TerminalWait {
+        until: a.need("until")?.to_owned(),
+        tab_id: tab.map(str::to_owned),
+        since: a.offset("since"),
+        timeout_sec: a.float("timeoutSec"),
+        context: a.number("context"),
+    })
+}
+
 fn typed(since: Option<u64>) -> Value {
     match since {
         Some(since) => json!({"ok": true, "since": since}),
@@ -282,22 +299,26 @@ async fn terminal(h: &Host, call: &ToolCall) -> Outcome {
             Ok(typed(since))
         }
         "wait" => {
-            if h.capability("terminalWait") == 0 {
-                return Err(TOO_OLD_TO_WAIT.into());
-            }
-            let wait = TerminalWait {
-                until: a.need("until")?.to_owned(),
-                tab_id: tab.map(str::to_owned),
-                since: a.offset("since"),
-                timeout_sec: a.float("timeoutSec"),
-                context: a.number("context"),
-            };
-            host("terminal.wait", h.terminal_wait(wait).await)
+            waits(h)?;
+            host("terminal.wait", h.terminal_wait(wait_args(&a, tab)?).await)
+        }
+        "subscribe" => {
+            waits(h)?;
+            let caller = call.tab_id.as_deref();
+            host(
+                "terminal.subscribe",
+                h.terminal_subscribe(wait_args(&a, tab)?, caller).await,
+            )
+        }
+        "unsubscribe" => {
+            waits(h)?;
+            host(
+                "terminal.unsubscribe",
+                h.terminal_unsubscribe(a.need("id")?).await,
+            )
         }
         "mark_commands" => {
-            if h.capability("terminalWait") == 0 {
-                return Err(TOO_OLD_TO_WAIT.into());
-            }
+            waits(h)?;
             let since = host("terminal.markCommands", h.terminal_mark_commands(tab).await)?;
             Ok(typed(since))
         }

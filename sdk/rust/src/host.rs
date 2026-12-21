@@ -286,6 +286,23 @@ impl Host {
         self.request("terminal.wait", to_value(wait)).await
     }
 
+    pub async fn terminal_subscribe(
+        &self,
+        wait: TerminalWait,
+        caller_tab_id: Option<&str>,
+    ) -> Result<Value, HostError> {
+        let mut params = to_value(wait);
+        if let (Value::Object(p), Some(caller)) = (&mut params, caller_tab_id) {
+            p.insert("callerTabId".into(), Value::from(caller));
+        }
+        self.request("terminal.subscribe", params).await
+    }
+
+    pub async fn terminal_unsubscribe(&self, id: &str) -> Result<Value, HostError> {
+        self.request("terminal.unsubscribe", json!({"id": id}))
+            .await
+    }
+
     pub async fn terminal_mark_commands(
         &self,
         tab_id: Option<&str>,

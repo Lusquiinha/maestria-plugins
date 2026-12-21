@@ -393,13 +393,46 @@ async fn terminal_wait_passes_its_params_and_returns_the_host_answer() {
 }
 
 #[tokio::test]
+async fn terminal_subscribe_names_the_caller_and_returns_the_command() {
+    let mut caps = ALL.to_vec();
+    caps.push(("terminalWait", 1));
+    let fake = ready_with(&caps).await;
+    fake.respond("terminal.subscribe", |_| {
+        Ok(json!({"id": "watch_1", "url": "http://127.0.0.1:9/watch/watch_1", "command": "curl -sS http://127.0.0.1:9/watch/watch_1"}))
+    });
+    fake.respond("terminal.unsubscribe", |_| Ok(json!({"cancelled": true})));
+    let sub = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "subscribe", "tabId": "t3", "until": "^DONE", "timeoutSec": 3600}),
+    )
+    .await;
+    assert!(text(&sub).contains("curl -sS"));
+    assert_eq!(
+        sent(&fake, "terminal.subscribe"),
+        json!({"until": "^DONE", "tabId": "t3", "timeoutSec": 3600.0, "callerTabId": "me"})
+    );
+    let off = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "unsubscribe", "id": "watch_1"}),
+    )
+    .await;
+    assert!(text(&off).contains("\"cancelled\":true"));
+    assert_eq!(
+        sent(&fake, "terminal.unsubscribe"),
+        json!({"id": "watch_1"})
+    );
+}
+
+#[tokio::test]
 async fn terminal_wait_needs_a_maestria_that_waits() {
     let fake = ready().await;
-    for action in ["wait", "mark_commands"] {
+    for action in ["wait", "subscribe", "unsubscribe", "mark_commands"] {
         let result = call(
             &fake,
             "control_terminal",
-            json!({"action": action, "until": "x"}),
+            json!({"action": action, "until": "x", "id": "w"}),
         )
         .await;
         assert!(is_error(&result));
