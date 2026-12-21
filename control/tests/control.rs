@@ -352,6 +352,63 @@ async fn terminal_actions_map_to_methods() {
 }
 
 #[tokio::test]
+async fn terminal_wait_passes_its_params_and_returns_the_host_answer() {
+    let mut caps = ALL.to_vec();
+    caps.push(("terminalWait", 1));
+    let fake = ready_with(&caps).await;
+    fake.respond("terminal.sendText", |_| Ok(json!({"since": 42})));
+    fake.respond("terminal.markCommands", |_| Ok(json!({"since": 7})));
+    fake.respond("terminal.wait", |_| {
+        Ok(json!({"status": "finished", "exitCode": 0, "output": "ok\n"}))
+    });
+    let typed = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "send_text", "tabId": "t3", "text": "make", "submit": true}),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&typed)).unwrap(),
+        json!({"ok": true, "since": 42})
+    );
+    let waited = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "wait", "tabId": "t3", "until": "command-finished", "since": 42, "timeoutSec": 1800}),
+    )
+    .await;
+    assert!(text(&waited).contains("\"finished\""));
+    assert_eq!(
+        sent(&fake, "terminal.wait"),
+        json!({"until": "command-finished", "tabId": "t3", "since": 42, "timeoutSec": 1800.0})
+    );
+    let marked = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "mark_commands", "tabId": "t3"}),
+    )
+    .await;
+    assert!(text(&marked).contains("\"since\":7"));
+    assert_eq!(sent(&fake, "terminal.markCommands"), json!({"tabId": "t3"}));
+}
+
+#[tokio::test]
+async fn terminal_wait_needs_a_maestria_that_waits() {
+    let fake = ready().await;
+    for action in ["wait", "mark_commands"] {
+        let result = call(
+            &fake,
+            "control_terminal",
+            json!({"action": action, "until": "x"}),
+        )
+        .await;
+        assert!(is_error(&result));
+        assert_eq!(text(&result), "precisa da Maestria 3.11 ou mais nova");
+    }
+    assert!(!called(&fake, "terminal.wait"));
+}
+
+#[tokio::test]
 async fn app_actions_map_to_methods() {
     let fake = ready().await;
     let actions = call(&fake, "control_app", json!({"action": "actions"})).await;

@@ -1,7 +1,7 @@
 {
   "id": "maestria.control",
   "name": "Control",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Deixa o claude dirigir a Maestria: abrir, fechar e renomear abas, arrumar os painéis, trocar de tela, ler e digitar em terminais, rodar ações do app e mudar configurações.",
   "icon": "icons/control.svg",
   "maestria": "3.10.0",
@@ -225,7 +225,7 @@
       },
       {
         "name": "control_terminal",
-        "description": "Read from or type into a terminal tab (default: the focused one). read (scrollback?: extra lines above the screen) returns {text, cursor, rows, cols}; send_text (text, submit?) types text, pressing Enter if submit is true; send_keys (keys) sends a list of key names such as [\"ctrl+c\", \"enter\"].",
+        "description": "Read from or type into a terminal tab (default: the focused one). read (scrollback?: extra lines above the screen) returns {text, cursor, rows, cols}; send_text (text, submit?) types text, pressing Enter if submit is true, and returns {since}: where the tab's output stood before typing; send_keys (keys) sends a list of key names such as [\"ctrl+c\", \"enter\"]; wait (until, since?, timeoutSec?, context?) blocks until the tab prints a match of the regex until after since (default: now) and returns {status: \"matched\", match, text, next}; with until \"command-finished\" it waits for the shell to report the command ended and returns {status: \"finished\", exitCode, output}. It also stops with status \"exited\" or \"timeout\" (timeoutSec default 300, max 3600) and the tail of the output. Pass send_text's since so output that arrives before the wait is not missed, and pick a regex the typed command line does not contain, since the shell echoes it. mark_commands makes a bash or zsh shell report where each command ends, which command-finished needs: run it once in the shell that runs the commands (after ssh, the remote one).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -234,7 +234,9 @@
               "enum": [
                 "read",
                 "send_text",
-                "send_keys"
+                "send_keys",
+                "wait",
+                "mark_commands"
               ],
               "description": "What to do."
             },
@@ -261,6 +263,27 @@
               "type": "integer",
               "minimum": 0,
               "description": "Lines of scrollback to include."
+            },
+            "until": {
+              "type": "string",
+              "description": "wait: a regex (^ and $ match at line ends), or \"command-finished\"."
+            },
+            "since": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "wait: output offset to search from, as send_text, mark_commands or a previous wait (next) return."
+            },
+            "timeoutSec": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3600,
+              "description": "wait: seconds before giving up (default 300)."
+            },
+            "context": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200,
+              "description": "wait: lines around the match to return (default 5)."
             }
           },
           "additionalProperties": false,

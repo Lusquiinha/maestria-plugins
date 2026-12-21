@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::types::{
     AppAction, Dir, Edge, HostError, How, OpenClaude, OpenShell, PickItem, ScreenInfo, Session,
-    StripItem, TermText,
+    StripItem, TermText, TerminalWait,
 };
 
 type Reply = oneshot::Sender<Result<Value, HostError>>;
@@ -273,12 +273,26 @@ impl Host {
         tab_id: Option<&str>,
         text: &str,
         submit: bool,
-    ) -> Result<(), HostError> {
+    ) -> Result<Option<u64>, HostError> {
         let params = Params::new()
             .with("text", text)
             .with("submit", submit)
             .maybe("tabId", tab_id);
-        self.unit("terminal.sendText", params.done()).await
+        let out = self.request("terminal.sendText", params.done()).await?;
+        Ok(out.get("since").and_then(Value::as_u64))
+    }
+
+    pub async fn terminal_wait(&self, wait: TerminalWait) -> Result<Value, HostError> {
+        self.request("terminal.wait", to_value(wait)).await
+    }
+
+    pub async fn terminal_mark_commands(
+        &self,
+        tab_id: Option<&str>,
+    ) -> Result<Option<u64>, HostError> {
+        let params = Params::new().maybe("tabId", tab_id);
+        let out = self.request("terminal.markCommands", params.done()).await?;
+        Ok(out.get("since").and_then(Value::as_u64))
     }
 
     pub async fn terminal_send_keys(
