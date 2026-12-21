@@ -261,6 +261,8 @@ pub struct Session {
     pub screen: Option<String>,
     pub screens: Vec<Option<String>>,
     pub activity: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

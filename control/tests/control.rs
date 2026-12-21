@@ -106,6 +106,18 @@ async fn state_gathers_screens_layout_sessions_and_focus() {
 }
 
 #[tokio::test]
+async fn state_shows_which_claude_owns_a_hidden_shell() {
+    let fake = ready().await;
+    fake.respond("sessions.list", |_| {
+        Ok(json!([{"id": "t1", "kind": "claude"}, {"id": "t3", "kind": "shell", "shellOf": "t1"}]))
+    });
+    let result = call(&fake, "control_state", json!({})).await;
+    let state: Value = serde_json::from_str(&text(&result)).unwrap();
+    assert!(state["sessions"][0].get("shellOf").is_none());
+    assert_eq!(state["sessions"][1]["shellOf"], "t1");
+}
+
+#[tokio::test]
 async fn tabs_open_claude() {
     let fake = ready().await;
     let result = call(
