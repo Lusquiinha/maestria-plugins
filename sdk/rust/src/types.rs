@@ -390,6 +390,8 @@ pub struct OpenShell {
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub embedded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

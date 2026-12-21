@@ -607,3 +607,37 @@ async fn missing_required_arg_is_an_error() {
     assert!(is_error(&result));
     assert!(text(&result).contains("id"));
 }
+
+#[tokio::test]
+async fn open_shell_hidden_ties_the_shell_to_the_caller() {
+    let mut caps = ALL.to_vec();
+    caps.push(("hiddenShells", 1));
+    let fake = ready_with(&caps).await;
+    let result = call(
+        &fake,
+        "control_tabs",
+        json!({"action": "open_shell", "hidden": true, "cwd": "/x"}),
+    )
+    .await;
+    assert_eq!(
+        sent(&fake, "session.openShell"),
+        json!({"cwd": "/x", "shellOf": "me"})
+    );
+    assert_eq!(text(&result), json!({"tabId": "t3"}).to_string());
+}
+
+#[tokio::test]
+async fn open_shell_hidden_needs_a_maestria_with_hidden_shells() {
+    let fake = ready().await;
+    let result = call(
+        &fake,
+        "control_tabs",
+        json!({"action": "open_shell", "hidden": true}),
+    )
+    .await;
+    assert!(is_error(&result));
+    assert_eq!(text(&result), "precisa da Maestria 3.12 ou mais nova");
+    assert!(!called(&fake, "session.openShell"));
+    let plain = call(&fake, "control_tabs", json!({"action": "open_shell"})).await;
+    assert!(!is_error(&plain));
+}
