@@ -1,4 +1,6 @@
-use maestria_plugin::{Dir, Host, HostError, How, OpenClaude, OpenShell, ToolCall, ToolResult};
+use maestria_plugin::{
+    Dir, Host, HostError, How, OpenClaude, OpenShell, TerminalWait, ToolCall, ToolResult,
+};
 use serde_json::{Value, json};
 
 pub const NAMES: &[&str] = &[
@@ -13,6 +15,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 const TOO_OLD: &str = "precisa da Maestria 3.10 ou mais nova";
+const TOO_OLD_TO_WAIT: &str = "precisa da Maestria 3.11 ou mais nova";
 
 type Outcome = Result<Value, String>;
 
@@ -50,6 +53,14 @@ impl Args<'_> {
             .map(|n| n.min(u32::MAX as u64) as u32)
     }
 
+    fn float(&self, key: &str) -> Option<f64> {
+        self.0.get(key).and_then(Value::as_f64)
+    }
+
+    fn offset(&self, key: &str) -> Option<u64> {
+        self.0.get(key).and_then(Value::as_u64)
+    }
+
     fn action(&self) -> Result<&str, String> {
         self.need("action")
     }
@@ -61,6 +72,30 @@ fn host<T>(method: &str, result: Result<T, HostError>) -> Result<T, String> {
 
 fn done<T>(method: &str, result: Result<T, HostError>) -> Outcome {
     host(method, result).map(|_| json!({"ok": true}))
+}
+
+fn waits(h: &Host) -> Result<(), String> {
+    if h.capability("terminalWait") == 0 {
+        return Err(TOO_OLD_TO_WAIT.into());
+    }
+    Ok(())
+}
+
+fn wait_args(a: &Args, tab: Option<&str>) -> Result<TerminalWait, String> {
+    Ok(TerminalWait {
+        until: a.need("until")?.to_owned(),
+        tab_id: tab.map(str::to_owned),
+        since: a.offset("since"),
+        timeout_sec: a.float("timeoutSec"),
+        context: a.number("context"),
+    })
+}
+
+fn typed(since: Option<u64>) -> Value {
+    match since {
+        Some(since) => json!({"ok": true, "since": since}),
+        None => json!({"ok": true}),
+    }
 }
 
 fn tab_id(tab: String) -> Value {
@@ -255,11 +290,38 @@ async fn terminal(h: &Host, call: &ToolCall) -> Outcome {
             let scrollback = a.number("scrollback").unwrap_or(0);
             host("terminal.read", h.terminal_read(tab, scrollback).await).map(to_json)
         }
-        "send_text" => done(
-            "terminal.sendText",
-            h.terminal_send_text(tab, a.need("text")?, a.flag("submit"))
-                .await,
-        ),
+        "send_text" => {
+            let since = host(
+                "terminal.sendText",
+                h.terminal_send_text(tab, a.need("text")?, a.flag("submit"))
+                    .await,
+            )?;
+            Ok(typed(since))
+        }
+        "wait" => {
+            waits(h)?;
+            host("terminal.wait", h.terminal_wait(wait_args(&a, tab)?).await)
+        }
+        "subscribe" => {
+            waits(h)?;
+            let caller = call.tab_id.as_deref();
+            host(
+                "terminal.subscribe",
+                h.terminal_subscribe(wait_args(&a, tab)?, caller).await,
+            )
+        }
+        "unsubscribe" => {
+            waits(h)?;
+            host(
+                "terminal.unsubscribe",
+                h.terminal_unsubscribe(a.need("id")?).await,
+            )
+        }
+        "mark_commands" => {
+            waits(h)?;
+            let since = host("terminal.markCommands", h.terminal_mark_commands(tab).await)?;
+            Ok(typed(since))
+        }
         "send_keys" => done(
             "terminal.sendKeys",
             h.terminal_send_keys(tab, a.need_value("keys")?).await,

@@ -352,6 +352,96 @@ async fn terminal_actions_map_to_methods() {
 }
 
 #[tokio::test]
+async fn terminal_wait_passes_its_params_and_returns_the_host_answer() {
+    let mut caps = ALL.to_vec();
+    caps.push(("terminalWait", 1));
+    let fake = ready_with(&caps).await;
+    fake.respond("terminal.sendText", |_| Ok(json!({"since": 42})));
+    fake.respond("terminal.markCommands", |_| Ok(json!({"since": 7})));
+    fake.respond("terminal.wait", |_| {
+        Ok(json!({"status": "finished", "exitCode": 0, "output": "ok\n"}))
+    });
+    let typed = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "send_text", "tabId": "t3", "text": "make", "submit": true}),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&typed)).unwrap(),
+        json!({"ok": true, "since": 42})
+    );
+    let waited = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "wait", "tabId": "t3", "until": "command-finished", "since": 42, "timeoutSec": 1800}),
+    )
+    .await;
+    assert!(text(&waited).contains("\"finished\""));
+    assert_eq!(
+        sent(&fake, "terminal.wait"),
+        json!({"until": "command-finished", "tabId": "t3", "since": 42, "timeoutSec": 1800.0})
+    );
+    let marked = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "mark_commands", "tabId": "t3"}),
+    )
+    .await;
+    assert!(text(&marked).contains("\"since\":7"));
+    assert_eq!(sent(&fake, "terminal.markCommands"), json!({"tabId": "t3"}));
+}
+
+#[tokio::test]
+async fn terminal_subscribe_names_the_caller_and_returns_the_command() {
+    let mut caps = ALL.to_vec();
+    caps.push(("terminalWait", 1));
+    let fake = ready_with(&caps).await;
+    fake.respond("terminal.subscribe", |_| {
+        Ok(json!({"id": "watch_1", "url": "http://127.0.0.1:9/watch/watch_1", "command": "curl -sS http://127.0.0.1:9/watch/watch_1"}))
+    });
+    fake.respond("terminal.unsubscribe", |_| Ok(json!({"cancelled": true})));
+    let sub = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "subscribe", "tabId": "t3", "until": "^DONE", "timeoutSec": 3600}),
+    )
+    .await;
+    assert!(text(&sub).contains("curl -sS"));
+    assert_eq!(
+        sent(&fake, "terminal.subscribe"),
+        json!({"until": "^DONE", "tabId": "t3", "timeoutSec": 3600.0, "callerTabId": "me"})
+    );
+    let off = call(
+        &fake,
+        "control_terminal",
+        json!({"action": "unsubscribe", "id": "watch_1"}),
+    )
+    .await;
+    assert!(text(&off).contains("\"cancelled\":true"));
+    assert_eq!(
+        sent(&fake, "terminal.unsubscribe"),
+        json!({"id": "watch_1"})
+    );
+}
+
+#[tokio::test]
+async fn terminal_wait_needs_a_maestria_that_waits() {
+    let fake = ready().await;
+    for action in ["wait", "subscribe", "unsubscribe", "mark_commands"] {
+        let result = call(
+            &fake,
+            "control_terminal",
+            json!({"action": action, "until": "x", "id": "w"}),
+        )
+        .await;
+        assert!(is_error(&result));
+        assert_eq!(text(&result), "precisa da Maestria 3.11 ou mais nova");
+    }
+    assert!(!called(&fake, "terminal.wait"));
+}
+
+#[tokio::test]
 async fn app_actions_map_to_methods() {
     let fake = ready().await;
     let actions = call(&fake, "control_app", json!({"action": "actions"})).await;

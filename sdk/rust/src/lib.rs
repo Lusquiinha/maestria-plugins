@@ -15,8 +15,8 @@ pub use host::Host;
 pub use serde_json::Value;
 pub use types::{
     AppAction, Badge, CommandCtx, Cursor, Dir, Edge, HostError, How, InitInfo, OpenClaude,
-    OpenShell, PickItem, ScreenInfo, Session, StripItem, TermText, ToolCall, ToolResult,
-    ViewAction,
+    OpenShell, PickItem, ScreenInfo, Session, StripItem, TermText, TerminalWait, ToolCall,
+    ToolResult, ViewAction,
 };
 
 use rpc::Handlers;
